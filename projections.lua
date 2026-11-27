@@ -1,9 +1,11 @@
 -- ╔══════════════════════════════════════════════════════════════════╗
--- ║        OLLIE HUB v25.2 CLEAN ESP  ·  Project Delta               ║
+-- ║        OLLIE HUB v25.3 FIX  ·  Project Delta                     ║
 -- ║        ESP: box, line, hp, distance, name                        ║
 -- ║        Игроки — КРАСНЫЙ, NPC — ЗЕЛЁНЫЙ                           ║
--- ║        Line — ярко-алый, HP — яркий по уровню                    ║
--- ║  ФИКС: NPC ищутся в AiZones / Bots / NPCs / Entities / Workspace║
+-- ║        Line — обычный КРАСНЫЙ RGB(255,0,0)                       ║
+-- ║  ФИКС: NPCCache выше espRender (pairs(nil) убран)                ║
+-- ║        Игроки не дублируются как NPC                             ║
+-- ║        NPC roots: AiZones + Bots + NPCs + Entities + Enemies     ║
 -- ║  НЕ ТРОНУТО: лут, радар, аим, hitmarker, инвентарь, lighting.   ║
 -- ╚══════════════════════════════════════════════════════════════════╝
 
@@ -15,7 +17,7 @@ local UIS        = game:GetService("UserInputService")
 local RS         = game:GetService("ReplicatedStorage")
 local LP         = Players.LocalPlayer
 
-print("[OLLIE HUB v25.2] CLEAN ESP loaded")
+print("[OLLIE HUB v25.3] CLEAN ESP loaded")
 
 local D = Drawing
 if not D then warn("[OLLIE] Drawing API недоступен"); return end
@@ -65,7 +67,6 @@ local CAT_COLOR = {
 -- Config
 -- ══════════════════════════════════════════════════════════
 local CFG = {
-    -- ESP
     MaxDistPlayer   = 800,
     MaxDistNPC      = 800,
     ShowPlayers     = true,
@@ -79,13 +80,12 @@ local CFG = {
     ColPlayer       = Color3.fromRGB(255,  60,  60),
     ColNPC          = Color3.fromRGB( 60, 255,  60),
     ColDistText     = Color3.fromRGB(220, 220, 220),
-    ColLine         = Color3.fromRGB(255,  30,  30),  -- ярко-алый
+    ColLine         = Color3.fromRGB(255,   0,   0),  -- обычный красный
 
     BoxThick        = 2,
     HPBarW          = 4,
     TextSize        = 13,
 
-    -- Лут
     LootMaxDist     = 300,
     MaxLootVisible  = 40,
     LootFadeStart   = 0.50,
@@ -110,7 +110,6 @@ local CFG = {
     ColExit         = Color3.fromRGB( 60, 255, 120),
     ColQuest        = Color3.fromRGB(190, 100, 255),
 
-    -- Хитмаркер
     ShowHitmarker    = true,
     HitmarkerSize    = 10,
     HitmarkerTime    = 0.25,
@@ -118,20 +117,17 @@ local CFG = {
     HitsoundVol      = 0.6,
     ColHitmarker     = Color3.fromRGB(255,  60,  60),
 
-    -- Lighting
     NoGrass          = false,
     NightMode        = false,
     Fullbright       = false,
     NoFog            = false,
 
-    -- Радар
     RadarOn          = true,
     RadarSize        = 160,
     RadarRange       = 350,
     RadarPos         = "TopRight",
     ColRadar         = Color3.fromRGB(  0, 220, 170),
 
-    -- Аим
     AimOn            = false,
     AimFOV           = 120,
     AimSpeed         = 0.14,
@@ -301,9 +297,10 @@ local function setLine(e, fr, to, col, trans)
 end
 
 -- ══════════════════════════════════════════════════════════
--- ESP v25.2 CLEAN
+-- ESP v25.3 FIX
 -- ══════════════════════════════════════════════════════════
 local ESPData = {}
+local NPCCache = {}
 
 local function espClear(key)
     local d = ESPData[key]; if not d then return end
@@ -399,7 +396,6 @@ local function espDraw(key, char, hum, dist, color)
         if ratio > 0.01 then
             local fh = box.h * ratio
             local fy = box.y + box.h - fh
-            -- Яркий: красный (низ) -> жёлтый (сред) -> зелёный (верх)
             local hc
             if ratio > 0.5 then
                 hc = Color3.fromRGB(math.floor((1 - ratio) * 2 * 255), 255, 0)
@@ -445,7 +441,7 @@ local function espRender()
         end
     end
 
-    if CFG.ShowNPCs then
+    if CFG.ShowNPCs and NPCCache then
         for m, data in pairs(NPCCache) do
             if not m.Parent or not data.hum or not data.hum.Parent or data.hum.Health <= 0 then
                 espClear(m)
@@ -502,48 +498,36 @@ local function getWeapon(player)
 end
 
 -- ══════════════════════════════════════════════════════════
--- NPC cache (ФИКС: несколько корней)
+-- NPC cache (AiZones + Bots/NPCs/Entities/Enemies/Mobs)
 -- ══════════════════════════════════════════════════════════
-local NPCCache={}
-
-local NPC_ROOTS = {"AiZones","Bots","NPCs","Entities","Characters","Enemies","Mobs","AI"}
-
-local function scanNPCModel(m, newCache)
-    if not m:IsA("Model") then return end
-    local hum = m:FindFirstChildOfClass("Humanoid")
-    if not hum or hum.Health <= 0 then return end
-    local hrp = m:FindFirstChild("HumanoidRootPart")
-    if not hrp then return end
-    if m == LP.Character then return end
-    newCache[m] = {hrp=hrp, hum=hum, dist=distM(hrp.Position)}
-end
-
 local function updateNPCCache()
-    local newCache = {}
+    for k in pairs(NPCCache) do NPCCache[k] = nil end
+
+    local function tryAdd(m)
+        if not m or not m:IsA("Model") then return end
+        if NPCCache[m] then return end
+        if m == LP.Character then return end
+        if Players:GetPlayerFromCharacter(m) then return end
+        local hum = m:FindFirstChildOfClass("Humanoid")
+        local hrp = m:FindFirstChild("HumanoidRootPart")
+        if hum and hrp and hum.Health > 0 then
+            NPCCache[m] = {hrp=hrp, hum=hum, dist=distM(hrp.Position)}
+        end
+    end
+
     local az = Workspace:FindFirstChild("AiZones")
     if az then
         for _, zone in ipairs(az:GetChildren()) do
-            for _, m in ipairs(zone:GetChildren()) do
-                scanNPCModel(m, newCache)
-            end
+            for _, m in ipairs(zone:GetChildren()) do tryAdd(m) end
         end
     end
-    -- расширенный поиск
-    for _, rootName in ipairs(NPC_ROOTS) do
+
+    for _, rootName in ipairs({"Bots","NPCs","Entities","Enemies","Mobs"}) do
         local root = Workspace:FindFirstChild(rootName)
         if root and root ~= az then
-            for _, m in ipairs(root:GetChildren()) do
-                scanNPCModel(m, newCache)
-            end
+            for _, m in ipairs(root:GetChildren()) do tryAdd(m) end
         end
     end
-    -- fallback: прямые дети Workspace с Humanoid+HRP
-    for _, m in ipairs(Workspace:GetChildren()) do
-        if m:IsA("Model") then
-            scanNPCModel(m, newCache)
-        end
-    end
-    NPCCache = newCache
 end
 
 -- ══════════════════════════════════════════════════════════
@@ -1254,7 +1238,8 @@ function StopHub()
         local terrain=Workspace:FindFirstChildOfClass("Terrain")
         if terrain then terrain.Decoration=origGrassOn end; origGrassOn=nil
     end
-    NPCCache={}; applyLighting()
+    for k in pairs(NPCCache) do NPCCache[k]=nil end
+    applyLighting()
 end
 
 -- ══════════════════════════════════════════════════════════
@@ -1270,8 +1255,8 @@ do
 end
 
 local Win=RF:CreateWindow({
-    Name="OLLIE HUB  v25.2", LoadingTitle="OLLIE HUB",
-    LoadingSubtitle="ESP v25.2", Theme="Default",
+    Name="OLLIE HUB  v25.3", LoadingTitle="OLLIE HUB",
+    LoadingSubtitle="ESP v25.3", Theme="Default",
     ToggleUIKeybind="K", ConfigurationSaving={Enabled=false},
     Discord={Enabled=false}, KeySystem=false,
 })
@@ -1292,7 +1277,7 @@ T1:CreateToggle({Name="Дистанция",        CurrentValue=CFG.ShowDistance
     Callback=function(v) CFG.ShowDistance=v end})
 T1:CreateToggle({Name="HP бар",           CurrentValue=CFG.ShowHP,       Flag="ShowHP",
     Callback=function(v) CFG.ShowHP=v end})
-T1:CreateToggle({Name="Линии (алые)",     CurrentValue=CFG.ShowLines,    Flag="ShowLines",
+T1:CreateToggle({Name="Линии (красные)",  CurrentValue=CFG.ShowLines,    Flag="ShowLines",
     Callback=function(v) CFG.ShowLines=v end})
 T1:CreateSlider({Name="Дистанция (игроки)", Range={100,1200}, Increment=25, Suffix="st",
     CurrentValue=CFG.MaxDistPlayer, Flag="MaxDistPlayer", Callback=function(v) CFG.MaxDistPlayer=v end})
@@ -1403,10 +1388,10 @@ T5:CreateDropdown({Name="Игрок", Options=invPlayerOptions, CurrentOption={"
 T5:CreateButton({Name="Показать инвентарь", Callback=function() showInventory(selectedInvPlayer) end})
 
 T5:CreateSection("Инфо")
-T5:CreateLabel("OLLIE HUB v25.2 CLEAN ESP")
+T5:CreateLabel("OLLIE HUB v25.3 FIX")
 T5:CreateLabel("Игроки — красный / NPC — зелёный")
-T5:CreateLabel("Line — ярко-алый / HP — яркий")
-T5:CreateLabel("NPC roots: AiZones + Bots + NPCs + fallback")
+T5:CreateLabel("Line — обычный красный RGB(255,0,0)")
+T5:CreateLabel("NPC: AiZones + Bots + NPCs + Entities")
 T5:CreateLabel("Toggle UI: K    Aimbot: ПКМ")
 
 StartHub()
