@@ -2,13 +2,14 @@
 -- ║        OLLIE HUB v24 FIX  ·  Project Delta  ·  7336302630       ║
 -- ║        Delta Executor / Mobile  ·  Rayfield GUI  ·  Luau        ║
 -- ║                                                                  ║
--- ║  ИЗМЕНЕНО В ЭТОМ ФАЙЛЕ:                                          ║
+-- ║  ИЗМЕНЕНО:                                                       ║
 -- ║  • w2s: Z > 0 = перед камерой (стандарт Roblox).                ║
 -- ║  • inFront: Z > 0.                                               ║
 -- ║  • getScreenBox: spTop.Z <= 0 or spBot.Z <= 0 = сзади → nil.    ║
--- ║  • Убран CAM_Z_SIGN (инверсия).                                  ║
--- ║  • h < 2 вместо h < 4 (бокс не пропадает на дистанции).         ║
--- ║  НЕ ТРОНУТО: лут, радар, аим, GUI, hitmarker, chams, lighting.   ║
+-- ║  • Убран CAM_Z_SIGN.                                             ║
+-- ║  • h < 2 вместо h < 4.                                           ║
+-- ║  • Восстановлен оборванный хвост GUI (Tab Aimbot + Tab Main).    ║
+-- ║  НЕ ТРОНУТО: лут, радар, аим, GUI-логика, hitmarker, chams.      ║
 -- ╚══════════════════════════════════════════════════════════════════╝
 
 -- Language: Luau | Platform: Roblox (Delta Executor, Mobile)
@@ -287,8 +288,6 @@ local function getScreenBox(char)
     local spTop = Cam:WorldToViewportPoint(headTop)
     local spBot = Cam:WorldToViewportPoint(hrpBot)
 
-    -- Обе точки ДОЛЖНЫ быть перед камерой (Z > 0).
-    -- Z <= 0 = сзади → nil.
     if spTop.Z <= 0 or spBot.Z <= 0 then return nil end
 
     local topSp = Vector2.new(spTop.X, math.min(spTop.Y, spBot.Y))
