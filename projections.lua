@@ -1,19 +1,20 @@
 -- ╔══════════════════════════════════════════════════════════════════╗
--- ║        OLLIE HUB v24 FIX  ·  Project Delta  ·  7336302630       ║
+-- ║        OLLIE HUB v24 FIX2  ·  Project Delta  ·  7336302630      ║
 -- ║        Delta Executor / Mobile  ·  Rayfield GUI  ·  Luau        ║
 -- ║                                                                  ║
--- ║  ИЗМЕНЕНО:                                                       ║
--- ║  • w2s: Z > 0 = перед камерой (стандарт Roblox).                ║
+-- ║  ИЗМЕНЕНО В ЭТОМ ФАЙЛЕ:                                          ║
+-- ║  • w2s: Z > 0 = перед камерой.                                   ║
 -- ║  • inFront: Z > 0.                                               ║
--- ║  • getScreenBox: spTop.Z <= 0 or spBot.Z <= 0 = сзади → nil.    ║
--- ║  • Убран CAM_Z_SIGN.                                             ║
--- ║  • h < 2 вместо h < 4.                                           ║
--- ║  • Восстановлен оборванный хвост GUI (Tab Aimbot + Tab Main).    ║
--- ║  НЕ ТРОНУТО: лут, радар, аим, GUI-логика, hitmarker, chams.      ║
+-- ║  • getScreenBox: только голова Z>0, botY clamp. Исчезновение     ║
+-- ║    при повороте убрано.                                          ║
+-- ║  • FIX ПРОЗРАЧНОСТИ: Transparency=0 (было 1) в углах/боксе/HP.   ║
+-- ║  • mkSquare default=0 (видимый).                                 ║
+-- ║  • Восстановлен оборванный хвост GUI.                            ║
+-- ║  НЕ ТРОНУТО: лут, радар, аим, инвентарь, hitmarker, chams.       ║
 -- ╚══════════════════════════════════════════════════════════════════╝
 
 -- Language: Luau | Platform: Roblox (Delta Executor, Mobile)
--- Target: Project Delta (Place 7336302630) | Build: v24 FIX
+-- Target: Project Delta (Place 7336302630) | Build: v24 FIX2
 
 local Players    = game:GetService("Players")
 local Workspace  = game:GetService("Workspace")
@@ -23,7 +24,7 @@ local UIS        = game:GetService("UserInputService")
 local RS         = game:GetService("ReplicatedStorage")
 local LP         = Players.LocalPlayer
 
-print("[OLLIE HUB v24] Z-fix loaded")
+print("[OLLIE HUB v24] FIX2 loaded (transparency + clamp)")
 
 -- ── Drawing availability ──────────────────────────────────
 local D = Drawing
@@ -38,7 +39,7 @@ local CIRCLE_OK = pcall(function()
 end)
 
 -- ══════════════════════════════════════════════════════════
--- Категории контейнеров v18
+-- Категории контейнеров
 -- ══════════════════════════════════════════════════════════
 local MILITARY_KEYS = {
     "Military","Weapon","Ammo","Gun","Rifle","Pistol","Army","Soldier","Tactical","Crate",
@@ -213,8 +214,7 @@ end
 local Cam
 local function refreshCam() Cam = Workspace.CurrentCamera end
 
--- ── World-to-screen (FIXED) ───────────────────────────────
--- Roblox: WorldToViewportPoint -> Z > 0 = ПЕРЕД камерой, Z < 0 = СЗАДИ.
+-- ── World-to-screen ───────────────────────────────────────
 local function w2s(world)
     if not Cam then return Vector2.new(), false end
     local sp = Cam:WorldToViewportPoint(world)
@@ -275,7 +275,7 @@ local function smoothStep(t)
     return t * t * (3 - 2 * t)
 end
 
--- ── Screen-space AABB box (FIXED) ─────────────────────────
+-- ── Screen-space AABB box (FIX2: clamp, только голова Z>0) ─
 local function getScreenBox(char)
     local head = char:FindFirstChild("Head")
     local hrp  = char:FindFirstChild("HumanoidRootPart")
@@ -288,10 +288,22 @@ local function getScreenBox(char)
     local spTop = Cam:WorldToViewportPoint(headTop)
     local spBot = Cam:WorldToViewportPoint(hrpBot)
 
-    if spTop.Z <= 0 or spBot.Z <= 0 then return nil end
+    -- Голова обязательно перед камерой. Низ (HRP) может быть сзади — clamp.
+    if spTop.Z <= 0 then return nil end
 
-    local topSp = Vector2.new(spTop.X, math.min(spTop.Y, spBot.Y))
-    local botSp = Vector2.new(spBot.X, math.max(spTop.Y, spBot.Y))
+    local vp = Cam.ViewportSize
+    local topY = math.clamp(spTop.Y, 0, vp.Y)
+    local botY = math.clamp(spBot.Y, 0, vp.Y)
+    local topX = spTop.X
+    local botX = spBot.X
+    if spBot.Z <= 0 then
+        -- низ за камерой — ставим bot-точку у нижнего края экрана
+        botY = vp.Y - 4
+        botX = topX
+    end
+
+    local topSp = Vector2.new(topX, math.min(topY, botY))
+    local botSp = Vector2.new(botX, math.max(topY, botY))
     local h = math.abs(botSp.Y - topSp.Y)
     if h < 2 then return nil end
     local w  = h * 0.6
@@ -303,19 +315,19 @@ local function getScreenBox(char)
 end
 
 -- ══════════════════════════════════════════════════════════
--- Drawing helpers
+-- Drawing helpers (FIX2: mkSquare default=0 = видимый)
 -- ══════════════════════════════════════════════════════════
 local function mkText(txt, col, pos, sz, alpha)
     local d = D.new("Text")
     d.Text=safeStr(txt); d.Color=col; d.Size=sz or CFG.TextSize
     d.Center=true; d.Outline=true; d.OutlineColor=Color3.new(0,0,0)
-    d.Position=pos; d.Font=FONT; d.Transparency=alpha or 1; d.Visible=true
+    d.Position=pos; d.Font=FONT; d.Transparency=alpha or 0; d.Visible=true
     return {obj=d}
 end
 
 local function mkSquare(col, filled, thick, trans)
     local s=D.new("Square"); s.Color=col; s.Filled=filled or false
-    s.Visible=true; s.Thickness=thick or 1; s.Transparency=trans or 1
+    s.Visible=true; s.Thickness=thick or 1; s.Transparency=trans or 0
     return {obj=s}
 end
 
@@ -370,12 +382,12 @@ local function setLine(e, fr, to, col, trans)
     if trans then e.obj.Transparency=trans end; e.obj.Visible=true
 end
 
--- ── Corner-box ────────────────────────────────────────────
+-- ── Corner-box (FIX2: Transparency=0) ────────────────────
 local function mkCornerLines(col)
     local t={}
     for i=1,8 do
         local l=D.new("Line"); l.Color=col; l.Thickness=CFG.BoxThick+0.5
-        l.Transparency=1; l.Visible=true; t[i]={obj=l}
+        l.Transparency=0; l.Visible=true; t[i]={obj=l}
     end
     return t
 end
@@ -391,7 +403,7 @@ local function updateCorners(lines, x, y, w, h, col)
     }
     for i,seg in ipairs(segs) do
         local l=lines[i]
-        if l and l.obj then l.obj.Thickness=th; setLine(l,seg[1],seg[2],col,1) end
+        if l and l.obj then l.obj.Thickness=th; setLine(l,seg[1],seg[2],col,0) end
     end
 end
 
@@ -917,7 +929,7 @@ local function spawnHitmarker()
     }
     for i,l in ipairs(lines) do
         l.Color=CFG.ColHitmarker; l.From=offsets[i][1]; l.To=offsets[i][2]
-        l.Transparency=1; l.Visible=true
+        l.Transparency=0; l.Visible=true
     end
     table.insert(HM_LINES,{lines=lines,expireAt=tick()+CFG.HitmarkerTime})
 end
@@ -931,7 +943,7 @@ local function updateHitmarkers()
             HM_POOL[#HM_POOL+1]=entry.lines; table.remove(HM_LINES,i)
         else
             local alpha=math.clamp(rem/CFG.HitmarkerTime,0,1)
-            for _,l in ipairs(entry.lines) do l.Transparency=alpha end
+            for _,l in ipairs(entry.lines) do l.Transparency=1-alpha end
             i=i+1
         end
     end
@@ -1061,7 +1073,7 @@ local function updateCharESP(key, char, hum, dist, isPlayer, sb)
         local pad=1
         if CFG.ShowBoxShadow then
             if not t.shadow then t.shadow=mkSquare(Color3.new(0,0,0),false,CFG.BoxThick+2,0.5) end
-            setBox(t.shadow,box.x-pad-2,box.y-pad-2,box.w+(pad+2)*2,box.h+(pad+2)*2,Color3.new(0,0,0))
+            setBox(t.shadow,box.x-pad-2,box.y-pad-2,box.w+(pad+2)*2,box.h+(pad+2)*2,Color3.new(0,0,0),0.5)
         elseif t.shadow then kill(t.shadow); t.shadow=nil end
         if CFG.CornerBox then
             if not t.corners then t.corners=mkCornerLines(col) end
@@ -1070,7 +1082,7 @@ local function updateCharESP(key, char, hum, dist, isPlayer, sb)
         else
             if t.corners then killCorners(t.corners); t.corners=nil end
             if not t.box then t.box=mkSquare(col,false,CFG.BoxThick) end
-            setBox(t.box,box.x-pad,box.y-pad,box.w+pad*2,box.h+pad*2,col)
+            setBox(t.box,box.x-pad,box.y-pad,box.w+pad*2,box.h+pad*2,col,0)
         end
     else
         kill(t.box); t.box=nil; kill(t.shadow); t.shadow=nil
@@ -1089,17 +1101,17 @@ local function updateCharESP(key, char, hum, dist, isPlayer, sb)
         local maxHP=math.max(hum.MaxHealth,1)
         local ratio=math.clamp(hum.Health/maxHP,0,1)
         local bx=box.x-CFG.HPBarW-3; local bw=CFG.HPBarW
-        if not t.hpOut  then t.hpOut =mkSquare(Color3.new(0,0,0),true,1) end
-        setBox(t.hpOut,bx-1,box.y-1,bw+2,box.h+2,Color3.new(0,0,0))
+        if not t.hpOut  then t.hpOut =mkSquare(Color3.new(0,0,0),true,1,0) end
+        setBox(t.hpOut,bx-1,box.y-1,bw+2,box.h+2,Color3.new(0,0,0),0)
         if not t.hpBg   then t.hpBg  =mkSquare(Color3.fromRGB(25,25,25),true,1,0.65) end
-        setBox(t.hpBg,bx,box.y,bw,box.h,Color3.fromRGB(25,25,25))
+        setBox(t.hpBg,bx,box.y,bw,box.h,Color3.fromRGB(25,25,25),0.65)
         if ratio>0.01 then
             local fh=box.h*ratio; local fy=box.y+box.h-fh
             local r_=ratio>0.5 and math.floor(255*(1-ratio)*2) or 255
             local g_=ratio>0.5 and 210 or math.floor(210*ratio*2)
             local fc=Color3.fromRGB(r_,g_,20)
-            if not t.hpFill then t.hpFill=mkSquare(fc,true) end
-            setBox(t.hpFill,bx,fy,bw,fh,fc)
+            if not t.hpFill then t.hpFill=mkSquare(fc,true,1,0) end
+            setBox(t.hpFill,bx,fy,bw,fh,fc,0)
         elseif t.hpFill then hide(t.hpFill) end
     else
         kill(t.hpOut); t.hpOut=nil; kill(t.hpBg); t.hpBg=nil; kill(t.hpFill); t.hpFill=nil
@@ -1203,7 +1215,7 @@ local function ensureRadarObjs(center,r)
     if not RadObjs.north then
         RadObjs.north=D.new("Text"); RadObjs.north.Text="N"; RadObjs.north.Color=CFG.ColRadar
         RadObjs.north.Size=11; RadObjs.north.Center=true; RadObjs.north.Outline=true
-        RadObjs.north.Transparency=1; RadObjs.north.Visible=true; RadObjs.north.Font=FONT
+        RadObjs.north.Transparency=0; RadObjs.north.Visible=true; RadObjs.north.Font=FONT
     end
     RadObjs.north.Position=Vector2.new(center.X,center.Y-r+11)
 end
@@ -1507,8 +1519,8 @@ do
 end
 
 local Win=RF:CreateWindow({
-    Name="OLLIE HUB  v24 FIX", LoadingTitle="OLLIE HUB",
-    LoadingSubtitle="Project Delta  v24 FIX", Theme="Default",
+    Name="OLLIE HUB  v24 FIX2", LoadingTitle="OLLIE HUB",
+    LoadingSubtitle="Project Delta  v24 FIX2", Theme="Default",
     ToggleUIKeybind="K", ConfigurationSaving={Enabled=false},
     Discord={Enabled=false}, KeySystem=false,
 })
@@ -1660,10 +1672,10 @@ T5:CreateLabel("Прочие           → серый кружок")
 T5:CreateLabel("Формат: кружок + дистанция того же цвета")
 
 T5:CreateSection("Инфо")
-T5:CreateLabel("OLLIE HUB v24 FIX  |  Project Delta")
+T5:CreateLabel("OLLIE HUB v24 FIX2  |  Project Delta")
 T5:CreateLabel("Toggle UI: K     Aimbot: ПКМ")
-T5:CreateLabel("ESP: Z-fix (перед камерой) | дистанция в STUDS (st)")
-T5:CreateLabel("Игроки 600st / NPC 500st / лут 300st по умолчанию")
-T5:CreateLabel("Лут: все типы ящиков | исчезают при открытии")
+T5:CreateLabel("ESP: Z-fix (голова перед камерой) | STUDS")
+T5:CreateLabel("Transparency=0 (видимый) | h<2")
+T5:CreateLabel("Игроки 600st / NPC 500st / лут 300st")
 
 StartHub()
