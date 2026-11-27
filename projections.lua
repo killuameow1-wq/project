@@ -1,7 +1,11 @@
 -- ╔══════════════════════════════════════════════════════════════════╗
--- ║        OLLIE HUB v25 CLEAN ESP  ·  Project Delta                ║
--- ║        ESP с нуля: box, line, hp, distance, name                ║
--- ║        Игроки — КРАСНЫЙ, NPC — ЗЕЛЁНЫЙ                          ║
+-- ║        OLLIE HUB v25.1 CLEAN ESP  ·  Project Delta               ║
+-- ║        ESP: box, line, hp, distance, name                        ║
+-- ║        Игроки — КРАСНЫЙ, NPC — ЗЕЛЁНЫЙ                           ║
+-- ║  УЛУЧШЕНО:                                                       ║
+-- ║  • espBoxAt: GetBoundingBox (точный центр) + height>12 защита    ║
+-- ║  • espDraw:  HP цвет плавный HSV, ник обрезан до 24              ║
+-- ║  • espRender: строгая чистка Parent + hum.Parent                 ║
 -- ║  НЕ ТРОНУТО: лут, радар, аим, hitmarker, инвентарь, lighting.   ║
 -- ╚══════════════════════════════════════════════════════════════════╝
 
@@ -13,7 +17,7 @@ local UIS        = game:GetService("UserInputService")
 local RS         = game:GetService("ReplicatedStorage")
 local LP         = Players.LocalPlayer
 
-print("[OLLIE HUB v25] CLEAN ESP loaded")
+print("[OLLIE HUB v25.1] CLEAN ESP loaded")
 
 local D = Drawing
 if not D then warn("[OLLIE] Drawing API недоступен"); return end
@@ -74,8 +78,8 @@ local CFG = {
     ShowDistance    = true,
     ShowLines       = true,
 
-    ColPlayer       = Color3.fromRGB(255,  60,  60),  -- КРАСНЫЙ
-    ColNPC          = Color3.fromRGB( 60, 255,  60),  -- ЗЕЛЁНЫЙ
+    ColPlayer       = Color3.fromRGB(255,  60,  60),
+    ColNPC          = Color3.fromRGB( 60, 255,  60),
     ColDistText     = Color3.fromRGB(220, 220, 220),
 
     BoxThick        = 2,
@@ -298,7 +302,7 @@ local function setLine(e, fr, to, col, trans)
 end
 
 -- ══════════════════════════════════════════════════════════
--- ESP v25 CLEAN
+-- ESP v25.1 CLEAN
 -- ══════════════════════════════════════════════════════════
 local ESPData = {}
 
@@ -315,31 +319,52 @@ local function espHide(key)
     hide(d.hpBg); hide(d.hpFill); hide(d.line)
 end
 
+-- точный bounding box через GetBoundingBox
 local function espBoxAt(char)
-    local head = char:FindFirstChild("Head")
-    local hrp  = char:FindFirstChild("HumanoidRootPart")
-    if not head or not hrp then return nil end
+    if not char or not char.Parent then return nil end
     if not Cam then return nil end
 
-    local headTop = head.Position + Vector3.new(0, head.Size.Y * 0.5 + 0.3, 0)
-    local footBot = hrp.Position - Vector3.new(0, 2.8, 0)
+    local ok, cf, size = pcall(function()
+        return char:GetBoundingBox()
+    end)
+    local center, height
+    if ok and cf and size then
+        center = cf.Position
+        height = size.Y
+    else
+        local hrp = char:FindFirstChild("HumanoidRootPart")
+        if not hrp then return nil end
+        center = hrp.Position
+        height = 5
+    end
+    if not height or height < 1 then height = 5 end
+    if height > 12 then height = 12 end
 
-    local spTop = Cam:WorldToViewportPoint(headTop)
-    local spBot = Cam:WorldToViewportPoint(footBot)
+    local topWorld  = center + Vector3.new(0, height * 0.5 + 0.2, 0)
+    local botWorld  = center - Vector3.new(0, height * 0.5 + 0.2, 0)
 
-    if spTop.Z <= 0 or spBot.Z <= 0 then return nil end
+    local spTop = Cam:WorldToViewportPoint(topWorld)
+    local spBot = Cam:WorldToViewportPoint(botWorld)
+
+    if spTop.Z <= 0 then return nil end
 
     local vp = Cam.ViewportSize
     local topY = math.clamp(spTop.Y, 0, vp.Y)
     local botY = math.clamp(spBot.Y, 0, vp.Y)
+    if spBot.Z <= 0 then botY = vp.Y - 4 end
+
     local h = botY - topY
-    if h < 3 then return nil end
+    if h < 1 then return nil end
     local w = h * 0.5
     local cx = spTop.X
     return { x = cx - w*0.5, y = topY, w = w, h = h, cx = cx, top = topY, bot = botY }
 end
 
 local function espDraw(key, char, hum, dist, color)
+    if not char or not char.Parent or not hum or hum.Health <= 0 then
+        espClear(key); return
+    end
+
     local box = espBoxAt(char)
     if not box then espHide(key); return end
 
@@ -347,37 +372,28 @@ local function espDraw(key, char, hum, dist, color)
         ESPData[key] = {
             box    = mkSquare(color, false, CFG.BoxThick, 0),
             name   = mkText("", color, Vector2.new(), CFG.TextSize, 0),
-            dist   = mkText("", CFG.ColDistText, Vector2.new(), 12, 0),
+            dist   = mkText("", CFG.ColDistText, Vector2.new(), CFG.TextSize, 0),
             hpBg   = mkSquare(Color3.new(0,0,0), true, 1, 0.5),
-            hpFill = mkSquare(Color3.new(80,255,80), true, 1, 0),
+            hpFill = mkSquare(Color3.fromRGB(80,255,80), true, 1, 0),
             line   = mkLine(color, 1, 0.4),
         }
     end
     local d = ESPData[key]
-    local name = key.Name or char.Name or "?"
+    local rawName = tostring(key.Name or char.Name or "?")
+    local name = rawName:sub(1, 24)
 
-    -- box
     if CFG.ShowBoxes then
         setBox(d.box, box.x-1, box.y-1, box.w+2, box.h+2, color, 0)
-    else
-        hide(d.box)
-    end
+    else hide(d.box) end
 
-    -- name
     if CFG.ShowName then
         setT(d.name, name, color, Vector2.new(box.cx, box.y - 16), CFG.TextSize, 0)
-    else
-        hide(d.name)
-    end
+    else hide(d.name) end
 
-    -- distance
     if CFG.ShowDistance then
-        setT(d.dist, dist.."st", CFG.ColDistText, Vector2.new(box.cx, box.bot + 4), 12, 0)
-    else
-        hide(d.dist)
-    end
+        setT(d.dist, dist.."st", CFG.ColDistText, Vector2.new(box.cx, box.bot + 4), CFG.TextSize, 0)
+    else hide(d.dist) end
 
-    -- HP
     if CFG.ShowHP and hum then
         local ratio = math.clamp(hum.Health / math.max(hum.MaxHealth, 1), 0, 1)
         local hpX = box.x - CFG.HPBarW - 3
@@ -385,7 +401,8 @@ local function espDraw(key, char, hum, dist, color)
         if ratio > 0.01 then
             local fh = box.h * ratio
             local fy = box.y + box.h - fh
-            local hc = ratio > 0.5 and Color3.fromRGB(80, 255, 80) or Color3.fromRGB(255, 60, 60)
+            local hue = ratio * 0.33
+            local hc = Color3.fromHSV(hue, 1, 1)
             setBox(d.hpFill, hpX, fy, CFG.HPBarW, fh, hc, 0)
         else
             hide(d.hpFill)
@@ -394,13 +411,10 @@ local function espDraw(key, char, hum, dist, color)
         hide(d.hpBg); hide(d.hpFill)
     end
 
-    -- line от низа к боксу
     if CFG.ShowLines then
         local sb = getScreenBottom()
         setLine(d.line, sb, Vector2.new(box.cx, box.bot), color, 0.4)
-    else
-        hide(d.line)
-    end
+    else hide(d.line) end
 end
 
 local function espRender()
@@ -410,10 +424,11 @@ local function espRender()
     if CFG.ShowPlayers then
         for _, p in ipairs(Players:GetPlayers()) do
             if p == LP then continue end
+            if not p.Parent then espClear(p); continue end
             local char = p.Character
             local hum  = char and char:FindFirstChildOfClass("Humanoid")
             local hrp  = char and char:FindFirstChild("HumanoidRootPart")
-            if hum and hrp and hum.Health > 0 then
+            if hum and hrp and hum.Health > 0 and char.Parent then
                 local d = distM(hrp.Position)
                 if d <= CFG.MaxDistPlayer then
                     seen[p] = true
@@ -429,7 +444,9 @@ local function espRender()
 
     if CFG.ShowNPCs then
         for m, data in pairs(NPCCache) do
-            if data.dist <= CFG.MaxDistNPC then
+            if not m.Parent or not data.hum or not data.hum.Parent or data.hum.Health <= 0 then
+                espClear(m)
+            elseif data.dist <= CFG.MaxDistNPC then
                 seen[m] = true
                 espDraw(m, m, data.hum, data.dist, CFG.ColNPC)
             else
@@ -1161,10 +1178,15 @@ local lastLoot=0; local LOOT_INT=0.5; local conn=nil
 local function renderFrame()
     refreshCam(); if not Cam then return end
     local now=tick()
-    pcall(espRender)
+
+    local ok, err = pcall(espRender)
+    if not ok then warn("[ESP ERR]", tostring(err)) end
+
+    pcall(updateNPCCache)
+
     if now-lastLoot>=LOOT_INT then
         lastLoot=now
-        pcall(updateLootCache); pcall(updateNPCCache); pcall(cleanWCache)
+        pcall(updateLootCache); pcall(cleanWCache)
     end
     pcall(drawLootLayer); pcall(drawRadar); pcall(updateAim); pcall(updateHitmarkers)
 end
@@ -1221,8 +1243,8 @@ do
 end
 
 local Win=RF:CreateWindow({
-    Name="OLLIE HUB  v25 CLEAN", LoadingTitle="OLLIE HUB",
-    LoadingSubtitle="ESP v25", Theme="Default",
+    Name="OLLIE HUB  v25.1", LoadingTitle="OLLIE HUB",
+    LoadingSubtitle="ESP v25.1", Theme="Default",
     ToggleUIKeybind="K", ConfigurationSaving={Enabled=false},
     Discord={Enabled=false}, KeySystem=false,
 })
@@ -1354,7 +1376,7 @@ T5:CreateDropdown({Name="Игрок", Options=invPlayerOptions, CurrentOption={"
 T5:CreateButton({Name="Показать инвентарь", Callback=function() showInventory(selectedInvPlayer) end})
 
 T5:CreateSection("Инфо")
-T5:CreateLabel("OLLIE HUB v25 CLEAN ESP")
+T5:CreateLabel("OLLIE HUB v25.1 CLEAN ESP")
 T5:CreateLabel("Игроки — красный / NPC — зелёный")
 T5:CreateLabel("Box + Line + HP + Name + Distance")
 T5:CreateLabel("Toggle UI: K    Aimbot: ПКМ")
