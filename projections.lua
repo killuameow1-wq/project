@@ -326,8 +326,9 @@ local function setLine(e, fr, to, col, trans)
 end
 
 -- ══════════════════════════════════════════════════════════
--- v26.2: espBoxAt — на основе GetBoundingBox (точный, быстрый)
--- Работает для игроков и NPC. Только Z>0, X/Y не режем.
+-- v26.3: espBoxAt — надёжный, через Head + HRP + Legs
+-- Не использует GetBoundingBox (нестабилен на Delta Android)
+-- Только Z>0, X/Y не режем совсем
 -- ══════════════════════════════════════════════════════════
 local function espBoxAt(char)
     if not char or not char.Parent then return nil end
@@ -335,73 +336,76 @@ local function espBoxAt(char)
 
     local vp = Cam.ViewportSize
 
-    -- Пробуем GetBoundingBox — самый точный способ
-    local center, height
-    local ok, cf, size = pcall(function() return char:GetBoundingBox() end)
-    if ok and cf and size then
-        center = cf.Position
-        height = size.Y
-    else
-        -- Fallback: HumanoidRootPart или первый BasePart
-        local hrp = char:FindFirstChild("HumanoidRootPart")
-            or char:FindFirstChildWhichIsA("BasePart", true)
-        if not hrp then return nil end
-        center = hrp.Position
-        height = 5
+    -- Ищем ключевые части: голова, торс, ноги
+    local head = char:FindFirstChild("Head")
+    local hrp  = char:FindFirstChild("HumanoidRootPart")
+    local torso = char:FindFirstChild("UpperTorso")
+        or char:FindFirstChild("Torso")
+    -- Ноги: нижняя точка
+    local legL = char:FindFirstChild("LeftFoot")
+        or char:FindFirstChild("Left Leg")
+        or char:FindFirstChild("LeftLowerLeg")
+    local legR = char:FindFirstChild("RightFoot")
+        or char:FindFirstChild("Right Leg")
+        or char:FindFirstChild("RightLowerLeg")
+
+    -- Нужен хотя бы HRP
+    local anchor = hrp or torso or head
+        or char:FindFirstChildWhichIsA("BasePart")
+    if not anchor then return nil end
+
+    -- Вычисляем topWorld (голова) и botWorld (ноги) по позициям частей
+    local topPos, botPos
+
+    if head then
+        topPos = head.Position + Vector3.new(0, head.Size.Y * 0.5 + 0.15, 0)
+    elseif anchor then
+        topPos = anchor.Position + Vector3.new(0, 3.2, 0)
     end
 
-    -- Ограничиваем высоту: меньше 1 — нет смысла, больше 12 — великаны
-    if not height or height < 1 then height = 5 end
-    if height > 12 then height = 12 end
+    if legL and legR then
+        local ly = math.min(legL.Position.Y, legR.Position.Y)
+        botPos = Vector3.new(anchor.Position.X, ly - 0.2, anchor.Position.Z)
+    elseif legL then
+        botPos = legL.Position - Vector3.new(0, 0.2, 0)
+    elseif legR then
+        botPos = legR.Position - Vector3.new(0, 0.2, 0)
+    else
+        -- Нет ног — считаем от торса вниз ~3 ступни
+        botPos = anchor.Position - Vector3.new(0, 3.0, 0)
+    end
 
-    -- Верх (голова) и низ (ноги) + небольшой отступ
-    local topWorld = center + Vector3.new(0, height * 0.5 + 0.2, 0)
-    local botWorld = center - Vector3.new(0, height * 0.5 + 0.2, 0)
+    if not topPos or not botPos then return nil end
 
-    local spTop = Cam:WorldToViewportPoint(topWorld)
-    local spBot = Cam:WorldToViewportPoint(botWorld)
+    -- Проецируем на экран
+    local spTop = Cam:WorldToViewportPoint(topPos)
+    local spBot = Cam:WorldToViewportPoint(botPos)
 
-    -- Если голова за камерой — ничего не рисуем
+    -- Голова за камерой — не рисуем
     if spTop.Z <= 0 then return nil end
 
     local topY = spTop.Y
     local botY = spBot.Y
 
-    -- Ноги могут уйти за плоскость камеры — clamp
-    if spBot.Z <= 0 then
-        botY = vp.Y - 4
-    end
+    -- Ноги за плоскостью камеры — clamp к низу экрана
+    if spBot.Z <= 0 then botY = vp.Y - 4 end
 
-    -- Прижимаем к экрану по Y
-    if topY < 0       then topY = 0       end
-    if topY > vp.Y    then topY = vp.Y    end
-    if botY < 0       then botY = 0       end
-    if botY > vp.Y    then botY = vp.Y    end
+    -- Clamp по Y экрана
+    if topY < 0    then topY = 0    end
+    if topY > vp.Y then topY = vp.Y end
+    if botY < 0    then botY = 0    end
+    if botY > vp.Y then botY = vp.Y end
 
     local h = botY - topY
-    if h < 1 then return nil end
+    if h < 4 then return nil end
 
-    -- Ширина бокса: половина высоты (соотношение типичного персонажа)
-    -- Для NPC могут быть шире — берём чуть больше
-    local w = h * 0.5
+    -- Ширина: половина высоты (стандартное соотношение персонажа)
+    local w = math.max(h * 0.5, 10)
 
-    -- cx: центр X от TopWorld (голова). Для широких NPC берём центр BoundingBox.
-    local cx = spTop.X
-    -- Если есть точный размер по X — используем его для ширины
-    if ok and size and size.X then
-        -- проецируем половину ширины на экран через дистанцию
-        local dist = (center - Cam.CFrame.Position).Magnitude
-        if dist > 0.1 then
-            -- примерный пересчёт studs → pixels
-            local fov   = math.rad(Cam.FieldOfView)
-            local scale = (vp.Y / (2 * math.tan(fov * 0.5))) / dist
-            local wPx   = size.X * scale * 1.1  -- +10% отступ
-            if wPx > w then w = wPx end
-        end
-    end
-
-    -- Минимальная ширина
-    if w < 8 then w = 8 end
+    -- cx: X-координата центра (от головы или HRP)
+    local refPart = head or hrp or anchor
+    local spRef = Cam:WorldToViewportPoint(refPart.Position)
+    local cx = spRef.X
 
     return {
         x   = cx - w * 0.5,
