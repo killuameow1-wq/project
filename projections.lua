@@ -274,6 +274,17 @@ local function mkSquare(col, filled, thick, trans)
     return {obj=s}
 end
 
+local function mkBoxLines(col, thick, trans)
+    local t = {}
+    for i=1,4 do
+        local l = D.new("Line")
+        l.Color = col; l.Thickness = thick or 2
+        l.Transparency = trans or 0; l.Visible = true
+        t[i] = {obj = l}
+    end
+    return t
+end
+
 local function mkLine(col, thick, trans)
     local l=D.new("Line"); l.Color=col; l.Thickness=thick or 1
     l.Transparency=trans or 0; l.Visible=true; return {obj=l}
@@ -529,7 +540,12 @@ local NPCCache = {}
 
 local function espClear(key)
     local d = ESPData[key]; if not d then return end
-    kill(d.box); kill(d.name); kill(d.dist)
+    if type(d.box) == "table" then
+    for _, l in ipairs(d.box) do kill(l) end
+else
+    kill(d.box)
+end
+kill(d.name); kill(d.dist)
     kill(d.hpBg); kill(d.hpFill); kill(d.line)
     ESPData[key] = nil
     skelClear(key)
@@ -537,7 +553,12 @@ end
 
 local function espHide(key)
     local d = ESPData[key]; if not d then return end
-    hide(d.box); hide(d.name); hide(d.dist)
+    if type(d.box) == "table" then
+    for _, l in ipairs(d.box) do hide(l) end
+else
+    hide(d.box)
+end
+hide(d.name); hide(d.dist)
     hide(d.hpBg); hide(d.hpFill); hide(d.line)
     skelHide(key)
 end
@@ -563,7 +584,7 @@ local function espDraw(key, char, hum, dist, color, displayName)
 
     if not ESPData[key] then
         ESPData[key] = {
-            box    = mkSquare(color, false, CFG.BoxThick, 0),
+            box    = mkBoxLines(color, CFG.BoxThick, 0),
             name   = mkText("", color, Vector2.new(), CFG.TextSize, 0),
             dist   = mkText("", CFG.ColDistText, Vector2.new(), CFG.TextSize, 0),
             hpBg   = mkSquare(Color3.new(0,0,0), true, 1, 0.5),
@@ -576,9 +597,17 @@ local function espDraw(key, char, hum, dist, color, displayName)
     local name = displayName or tostring(char.Name or "?")
     name = name:sub(1, 24)
 
-    if CFG.ShowBoxes then
-        setBox(d.box, box.x-1, box.y-1, box.w+2, box.h+2, color, 0)
-    else hide(d.box) end
+    if CFG.ShowBoxes and type(d.box) == "table" and #d.box == 4 then
+    local x, y, w, h = box.x-1, box.y-1, box.w+2, box.h+2
+    setLine(d.box[1], Vector2.new(x, y),     Vector2.new(x+w, y),     color, 0) -- top
+    setLine(d.box[2], Vector2.new(x, y+h),   Vector2.new(x+w, y+h),   color, 0) -- bottom
+    setLine(d.box[3], Vector2.new(x, y),     Vector2.new(x, y+h),     color, 0) -- left
+    setLine(d.box[4], Vector2.new(x+w, y),   Vector2.new(x+w, y+h),   color, 0) -- right
+elseif type(d.box) == "table" then
+    for _, l in ipairs(d.box) do hide(l) end
+else
+    hide(d.box)
+end
 
     if CFG.ShowName then
         setT(d.name, name, color, Vector2.new(box.cx, box.y - 16), CFG.TextSize, 0)
