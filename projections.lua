@@ -1,10 +1,10 @@
 -- ╔══════════════════════════════════════════════════════════════════╗
--- ║        OLLIE HUB v27.2  ·  Project Delta (Android/Delta)        ║
--- ║        ESP: box, hp, distance, name, skeleton                   ║
--- ║  v27.2:                                                         ║
--- ║   • ПОЛНОСТЬЮ УДАЛЕНЫ линии (ShowLines, ColLine, d.line)        ║
--- ║   • Убран тумблер "Линии" из GUI                                ║
--- ║   • espDraw больше не рисует setLine(d.line, ...)               ║
+-- ║        OLLIE HUB v27.3  ·  Project Delta (Android/Delta)        ║
+-- ║        ESP: box, distance, name, skeleton                       ║
+-- ║  v27.3:                                                         ║
+-- ║   • ПОЛНОСТЬЮ УДАЛЕН HP-бар (hpBg, hpFill, hpColor)             ║
+-- ║   • Убран тумблер "HP бар" из GUI                               ║
+-- ║   • Удалены CFG.ShowHP и CFG.HPBarW                             ║
 -- ║  НЕ ТРОНУТО: лут, контейнеры, аим, радар, хитмаркер, скелет.   ║
 -- ╚══════════════════════════════════════════════════════════════════╝
 
@@ -16,7 +16,7 @@ local UIS        = game:GetService("UserInputService")
 local RS         = game:GetService("ReplicatedStorage")
 local LP         = Players.LocalPlayer
 
-print("[OLLIE HUB v27.2] Android/Delta build loaded")
+print("[OLLIE HUB v27.3] Android/Delta build loaded")
 
 -- ══════════════════════════════════════════════════════════
 -- Drawing safe init
@@ -75,13 +75,12 @@ local CAT_COLOR = {
 }
 
 -- ══════════════════════════════════════════════════════════
--- Config — ShowLines и ColLine удалены
+-- Config — ShowHP и HPBarW удалены
 -- ══════════════════════════════════════════════════════════
 local CFG = {
     MaxDistPlayer   = 800,
     MaxDistNPC      = 800,
     ShowBoxes       = true,
-    ShowHP          = true,
     ShowName        = true,
     ShowDistance    = true,
     ShowSkeleton    = false,
@@ -92,7 +91,6 @@ local CFG = {
     ColSkeleton     = Color3.fromRGB(255, 180,  60),
 
     BoxThick        = 2,
-    HPBarW          = 4,
     TextSize        = 13,
 
     -- Loot
@@ -537,7 +535,7 @@ local function espClear(key)
         kill(d.box)
     end
     kill(d.name); kill(d.dist)
-    kill(d.hpBg); kill(d.hpFill) -- d.line удален
+    -- HP-бар удален
     ESPData[key] = nil
     skelClear(key)
 end
@@ -550,19 +548,11 @@ local function espHide(key)
         hide(d.box)
     end
     hide(d.name); hide(d.dist)
-    hide(d.hpBg); hide(d.hpFill) -- d.line удален
+    -- HP-бар удален
     skelHide(key)
 end
 
-local function hpColor(ratio)
-    if ratio > 0.5 then
-        local t = (1 - ratio) * 2
-        return Color3.fromRGB(math.round(t * 255), 255, 0)
-    else
-        local t = ratio * 2
-        return Color3.fromRGB(255, math.round(t * 255), 0)
-    end
-end
+-- hpColor удалена
 
 local function espDraw(key, char, hum, dist, color, displayName)
     if not char or not char.Parent or not hum or not hum.Parent then
@@ -577,9 +567,7 @@ local function espDraw(key, char, hum, dist, color, displayName)
             box    = mkBoxLines(color, CFG.BoxThick, 0),
             name   = mkText("", color, Vector2.new(), CFG.TextSize, 0),
             dist   = mkText("", CFG.ColDistText, Vector2.new(), CFG.TextSize, 0),
-            hpBg   = mkSquare(Color3.new(0,0,0), true, 1, 0.7),
-            hpFill = mkSquare(Color3.fromRGB(255,255,0), true, 1, 0),
-            -- line удален
+            -- HP-бар удален
         }
     end
     local d = ESPData[key]
@@ -613,22 +601,7 @@ local function espDraw(key, char, hum, dist, color, displayName)
         setT(d.dist, dist.."st", CFG.ColDistText, Vector2.new(box.cx, box.bot + 4), CFG.TextSize, 0)
     else hide(d.dist) end
 
-    if CFG.ShowHP and hum then
-        local ratio = math.clamp(hum.Health / math.max(hum.MaxHealth, 1), 0, 1)
-        local hpX = box.x - CFG.HPBarW - 3
-        setBox(d.hpBg, hpX, box.y, CFG.HPBarW, box.h, Color3.new(0,0,0), 0.7)
-        if ratio > 0.01 then
-            local fh = box.h * ratio
-            local fy = box.y + box.h - fh
-            setBox(d.hpFill, hpX, fy, CFG.HPBarW, fh, hpColor(ratio), 0)
-        else
-            hide(d.hpFill)
-        end
-    else
-        hide(d.hpBg); hide(d.hpFill)
-    end
-
-    -- Блок if CFG.ShowLines ... полностью удален
+    -- Блок HP-бара полностью удален
 
     skelDraw(key, char, color)
 end
@@ -637,7 +610,6 @@ local function espRender()
     if not Cam then return end
     local seen = {}
 
-    -- Игроки (всегда)
     for _, p in ipairs(Players:GetPlayers()) do
         if p == LP then continue end
         if not p.Parent then espClear(p); continue end
@@ -658,7 +630,6 @@ local function espRender()
         end
     end
 
-    -- NPC (всегда)
     for m, data in pairs(NPCCache) do
         if not m or not m.Parent
             or not data.hum or not data.hum.Parent
@@ -1672,8 +1643,8 @@ do
 end
 
 local Win = RF:CreateWindow({
-    Name="OLLIE HUB  v27.2", LoadingTitle="OLLIE HUB",
-    LoadingSubtitle="ESP v27.2  Android/Delta", Theme="Default",
+    Name="OLLIE HUB  v27.3", LoadingTitle="OLLIE HUB",
+    LoadingSubtitle="ESP v27.3  Android/Delta", Theme="Default",
     ToggleUIKeybind="K", ConfigurationSaving={Enabled=false},
     Discord={Enabled=false}, KeySystem=false,
 })
@@ -1688,9 +1659,7 @@ T1:CreateToggle({Name="Никнейм",          CurrentValue=CFG.ShowName,     
     Callback=function(v) CFG.ShowName=v end})
 T1:CreateToggle({Name="Дистанция",        CurrentValue=CFG.ShowDistance, Flag="ShowDistance",
     Callback=function(v) CFG.ShowDistance=v end})
-T1:CreateToggle({Name="HP бар",           CurrentValue=CFG.ShowHP,       Flag="ShowHP",
-    Callback=function(v) CFG.ShowHP=v end})
--- Убран тумблер "Линии"
+-- Убран тумблер "HP бар"
 T1:CreateToggle({Name="Скелет ESP",       CurrentValue=CFG.ShowSkeleton, Flag="ShowSkeleton",
     Callback=function(v) CFG.ShowSkeleton=v
         if not v then
@@ -1705,8 +1674,6 @@ T1:CreateSlider({Name="Дистанция (NPC)",    Range={100,1200}, Increment
     Callback=function(v) CFG.MaxDistNPC=v end})
 T1:CreateSlider({Name="Толщина бокса",  Range={1,5}, Increment=1, CurrentValue=CFG.BoxThick,
     Flag="BoxThick", Callback=function(v) CFG.BoxThick=v end})
-T1:CreateSlider({Name="Ширина HP", Range={2,8}, Increment=1, CurrentValue=CFG.HPBarW,
-    Flag="HPBarW", Callback=function(v) CFG.HPBarW=v end})
 T1:CreateSlider({Name="Размер текста", Range={9,20}, Increment=1, CurrentValue=CFG.TextSize,
     Flag="TextSize", Callback=function(v) CFG.TextSize=v end})
 
@@ -1849,11 +1816,10 @@ T5:CreateDropdown({Name="Игрок", Options=invPlayerOptions, CurrentOption={"
     Flag="InvPlayer", Callback=function(v) selectedInvPlayer=Players:FindFirstChild(v[1]) end})
 T5:CreateButton({Name="Показать инвентарь", Callback=function() showInventory(selectedInvPlayer) end})
 
-T5:CreateSection("Инфо v27.2")
-T5:CreateLabel("OLLIE HUB v27.2 — Android/Delta build")
+T5:CreateSection("Инфо v27.3")
+T5:CreateLabel("OLLIE HUB v27.3 — Android/Delta build")
 T5:CreateLabel("ESP forced-on (игроки + боты)")
-T5:CreateLabel("Линии полностью удалены")
-T5:CreateLabel("NPC: AiZones + корни + авто-скан Workspace")
+T5:CreateLabel("HP-бар удален")
 T5:CreateLabel("Toggle UI: K    Aimbot: ПКМ")
 
 StartHub()
