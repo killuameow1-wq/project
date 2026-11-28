@@ -1,20 +1,17 @@
 -- ╔══════════════════════════════════════════════════════════════════╗
--- ║        OLLIE HUB v25.6  ·  Project Delta (Android)              ║
+-- ║        OLLIE HUB v26.0  ·  Project Delta (Android)              ║
 -- ║        ESP: box, line, hp, distance, name, skeleton             ║
 -- ║        Игроки — КРАСНЫЙ, NPC/Боты — ЗЕЛЁНЫЙ                    ║
--- ║        Line — обычный КРАСНЫЙ RGB(255,0,0)                      ║
--- ║  v25.6 ИЗМЕНЕНИЯ (лут, контейнеры, дропы, выходы, квесты — НЕ ТРОНУТО):
--- ║   • espRender: нет mutation NPCCache во время pairs-итерации    ║
--- ║   •            dead-list копится → чистится после цикла         ║
--- ║   • espDraw:   hide вместо espClear при выходе за дальность     ║
--- ║                объекты Drawing reuse — нет пересоздания         ║
--- ║   • espBoxAt:  VP-clip-aware: принимаем Z>0 корнеры вне VP     ║
--- ║                (clamp к границе) для partial-screen персонажей   ║
--- ║   • hpColor:   NaN-guard: MaxHealth==0 → ratio=0               ║
--- ║   • skelDraw:  ранний выход если ShowSkeleton=false+уже скрыт   ║
--- ║   • NPCCache:  dead-check до dist, мёртвые не попадают в кэш    ║
--- ║   • updateNPCCache: не пересоздаёт живые записи если hrp.Parent ║
--- ║   • espRender players: espHide вместо espClear за дальностью    ║
+-- ║  v26.0 ESP полностью переписан:                                 ║
+-- ║   • GetBoundingBox + GetPivot вместо итерации BasePart          ║
+-- ║   • Box из 4 линий Line — работает на Delta Android             ║
+-- ║   • HP bar из 2 линий Line — нет Square багов                   ║
+-- ║   • NPC скан: AiZones + широкий Workspace fallback              ║
+-- ║   • Нет mutation NPCCache во время pairs-итерации               ║
+-- ║   • NaN-guard для MaxHealth==0                                  ║
+-- ║   • skelHide флаг — нет повторных вызовов каждый кадр           ║
+-- ║  НЕ ТРОНУТО: лут, контейнеры, дропы, выходы, квесты,           ║
+-- ║              hitmarker, radar, aimbot, lighting, GUI            ║
 -- ╚══════════════════════════════════════════════════════════════════╝
 
 local Players    = game:GetService("Players")
@@ -25,7 +22,7 @@ local UIS        = game:GetService("UserInputService")
 local RS         = game:GetService("ReplicatedStorage")
 local LP         = Players.LocalPlayer
 
-print("[OLLIE HUB v25.6] Android/Delta build loaded")
+print("[OLLIE HUB v26.0] Android/Delta build loaded")
 
 local D = Drawing
 if not D then warn("[OLLIE] Drawing API недоступен"); return end
@@ -239,7 +236,7 @@ local function smoothStep(t)
 end
 
 -- ══════════════════════════════════════════════════════════
--- Drawing helpers
+-- Drawing helpers (лут и прочее) — НЕ ТРОНУТО
 -- ══════════════════════════════════════════════════════════
 local function mkText(txt, col, pos, sz, trans)
     local d = D.new("Text")
@@ -307,280 +304,414 @@ local function setLine(e, fr, to, col, trans)
 end
 
 -- ══════════════════════════════════════════════════════════
--- v25.6: espBoxAt — VP-clip-aware
--- Корнеры за камерой (Z<=0) пропускаются.
--- Корнеры с Z>0 но вне VP — clamped к границе VP,
--- чтобы partial-screen персонаж давал корректный box,
--- а не fallback 40×60 HRP-прямоугольник.
--- Полностью за экраном → HRP fallback, как раньше.
+-- v26.0: ESP ИГРОКИ + БОТЫ — полностью переписано
+-- Метод: GetBoundingBox + GetPivot (как в реальных PD скриптах)
+-- Box: 4 линии Drawing.Line — работает на Delta Android всегда
+-- HP: 2 линии Drawing.Line (фон + заливка)
 -- ══════════════════════════════════════════════════════════
-local function espBoxAt(char)
-    if not char or not char.Parent then return nil end
-    if not Cam then return nil end
 
-    local minX, maxX, minY, maxY = math.huge, -math.huge, math.huge, -math.huge
-    local anyValid = false
-    local vp = Cam.ViewportSize
-
-    for _, bp in ipairs(char:GetDescendants()) do
-        if bp:IsA("BasePart") and bp.Transparency < 0.95 then
-            local cf  = bp.CFrame
-            local hs  = bp.Size * 0.5
-            local corners = {
-                cf * Vector3.new( hs.X,  hs.Y,  hs.Z),
-                cf * Vector3.new(-hs.X,  hs.Y,  hs.Z),
-                cf * Vector3.new( hs.X, -hs.Y,  hs.Z),
-                cf * Vector3.new(-hs.X, -hs.Y,  hs.Z),
-                cf * Vector3.new( hs.X,  hs.Y, -hs.Z),
-                cf * Vector3.new(-hs.X,  hs.Y, -hs.Z),
-                cf * Vector3.new( hs.X, -hs.Y, -hs.Z),
-                cf * Vector3.new(-hs.X, -hs.Y, -hs.Z),
-            }
-            for _, corner in ipairs(corners) do
-                local sp = Cam:WorldToViewportPoint(corner)
-                -- v25.6: Z>0 = перед камерой. Clamp к VP вместо отброса —
-                -- сохраняем вклад в bounding box для partial-screen случаев.
-                if sp.Z > 0 then
-                    local cx = math.clamp(sp.X, 0, vp.X)
-                    local cy = math.clamp(sp.Y, 0, vp.Y)
-                    if cx < minX then minX = cx end
-                    if cx > maxX then maxX = cx end
-                    if cy < minY then minY = cy end
-                    if cy > maxY then maxY = cy end
-                    anyValid = true
-                end
-            end
-        end
-    end
-
-    -- Fallback: HRP на экране, но все BasePart скрыты/прозрачны
-    if not anyValid then
-        local hrp = char:FindFirstChild("HumanoidRootPart")
-        if not hrp then return nil end
-        local sp = Cam:WorldToViewportPoint(hrp.Position)
-        if sp.Z <= 0 then return nil end
-        local px = math.clamp(sp.X, 0, vp.X)
-        local py = math.clamp(sp.Y, 0, vp.Y)
-        -- Отброс если HRP за экраном больше чем на 60px (artефакт)
-        if sp.X < -60 or sp.X > vp.X+60 or sp.Y < -60 or sp.Y > vp.Y+60 then return nil end
-        minX, maxX, minY, maxY = px-20, px+20, py-30, py+30
-    end
-
-    local w = maxX - minX
-    local h = maxY - minY
-    if w < 2 or h < 2 then return nil end
-
-    -- Если box целиком за экраном после clamp — не рендерим
-    if maxX <= 0 or minX >= vp.X or maxY <= 0 or minY >= vp.Y then return nil end
-
-    local cx = (minX + maxX) * 0.5
-    return { x=minX, y=minY, w=w, h=h, cx=cx, top=minY, bot=maxY }
-end
-
--- ══════════════════════════════════════════════════════════
--- v25.6: Skeleton ESP
--- Ранний выход если ShowSkeleton=false и линии уже скрыты
--- (флаг skelHidden в записи — не вызываем hide() каждый кадр)
--- ══════════════════════════════════════════════════════════
+-- ── Skeleton ──────────────────────────────────────────────
 local SKEL_R15 = {
-    {"Head",          "UpperTorso"},
-    {"UpperTorso",    "LowerTorso"},
-    {"LowerTorso",    "HumanoidRootPart"},
-    {"UpperTorso",    "RightUpperArm"},
-    {"RightUpperArm", "RightLowerArm"},
-    {"RightLowerArm", "RightHand"},
-    {"UpperTorso",    "LeftUpperArm"},
-    {"LeftUpperArm",  "LeftLowerArm"},
-    {"LeftLowerArm",  "LeftHand"},
-    {"LowerTorso",    "RightUpperLeg"},
-    {"RightUpperLeg", "RightLowerLeg"},
-    {"RightLowerLeg", "RightFoot"},
-    {"LowerTorso",    "LeftUpperLeg"},
-    {"LeftUpperLeg",  "LeftLowerLeg"},
-    {"LeftLowerLeg",  "LeftFoot"},
+    {"Head","UpperTorso"},
+    {"UpperTorso","LowerTorso"},
+    {"LowerTorso","HumanoidRootPart"},
+    {"UpperTorso","RightUpperArm"},{"RightUpperArm","RightLowerArm"},{"RightLowerArm","RightHand"},
+    {"UpperTorso","LeftUpperArm"}, {"LeftUpperArm","LeftLowerArm"}, {"LeftLowerArm","LeftHand"},
+    {"LowerTorso","RightUpperLeg"},{"RightUpperLeg","RightLowerLeg"},{"RightLowerLeg","RightFoot"},
+    {"LowerTorso","LeftUpperLeg"}, {"LeftUpperLeg","LeftLowerLeg"}, {"LeftLowerLeg","LeftFoot"},
 }
 local SKEL_R6 = {
-    {"Head",   "Torso"},
-    {"Torso",  "Right Arm"},
-    {"Torso",  "Left Arm"},
-    {"Torso",  "Right Leg"},
-    {"Torso",  "Left Leg"},
+    {"Head","Torso"},
+    {"Torso","Right Arm"},{"Torso","Left Arm"},
+    {"Torso","Right Leg"},{"Torso","Left Leg"},
 }
 
 local SkelLines = {}
 
 local function skelClear(key)
-    local d = SkelLines[key]
-    if not d then return end
-    for _, l in ipairs(d.lines) do kill(l) end
+    local d = SkelLines[key]; if not d then return end
+    for _, l in ipairs(d.lines) do pcall(function() l:Destroy() end) end
     SkelLines[key] = nil
 end
 
 local function skelHide(key)
-    local d = SkelLines[key]
-    if not d then return end
-    if d.hidden then return end  -- v25.6: уже скрыто — не трогаем
-    for _, l in ipairs(d.lines) do hide(l) end
+    local d = SkelLines[key]; if not d then return end
+    if d.hidden then return end
+    for _, l in ipairs(d.lines) do l.Visible = false end
     d.hidden = true
 end
 
 local function getSkelPairs(char)
-    if char:FindFirstChild("UpperTorso") then return SKEL_R15 end
-    return SKEL_R6
+    return char:FindFirstChild("UpperTorso") and SKEL_R15 or SKEL_R6
 end
 
 local function skelDraw(key, char, col)
-    if not CFG.ShowSkeleton then
-        skelHide(key); return
-    end
-    local pairs_tbl = getSkelPairs(char)
-    local n = #pairs_tbl
-
+    if not CFG.ShowSkeleton then skelHide(key); return end
+    local pt = getSkelPairs(char)
+    local n  = #pt
     if not SkelLines[key] then
         local lines = {}
-        for _ = 1, n do
-            lines[#lines+1] = mkLine(col, 1, 0)
+        for i = 1, n do
+            local l = D.new("Line")
+            l.Color=col; l.Thickness=1; l.Transparency=0; l.Visible=false
+            lines[i] = l
         end
         SkelLines[key] = {lines=lines, n=n, hidden=false}
     end
-
     local d = SkelLines[key]
     if d.n ~= n then
-        for _, l in ipairs(d.lines) do kill(l) end
+        for _, l in ipairs(d.lines) do pcall(function() l:Destroy() end) end
         local lines = {}
-        for _ = 1, n do lines[#lines+1] = mkLine(col, 1, 0) end
-        d.lines = lines; d.n = n
+        for i = 1, n do
+            local l = D.new("Line")
+            l.Color=col; l.Thickness=1; l.Transparency=0; l.Visible=false
+            lines[i] = l
+        end
+        d.lines=lines; d.n=n
     end
-    d.hidden = false  -- будем рисовать — сбрасываем флаг
-
-    for idx, pair in ipairs(pairs_tbl) do
-        local partA = char:FindFirstChild(pair[1])
-        local partB = char:FindFirstChild(pair[2])
-        local line  = d.lines[idx]
-        if partA and partB then
-            local spA, okA = w2s(partA.Position)
-            local spB, okB = w2s(partB.Position)
-            if okA and okB then
-                setLine(line, spA, spB, col, 0)
+    d.hidden = false
+    for i, pair in ipairs(pt) do
+        local a = char:FindFirstChild(pair[1])
+        local b = char:FindFirstChild(pair[2])
+        local line = d.lines[i]
+        if a and b then
+            local sa, oka = w2s(a.Position)
+            local sb, okb = w2s(b.Position)
+            if oka and okb then
+                line.From=sa; line.To=sb; line.Color=col; line.Visible=true
             else
-                hide(line)
+                line.Visible=false
             end
         else
-            hide(line)
+            line.Visible=false
         end
     end
 end
 
--- ══════════════════════════════════════════════════════════
--- ESP v25.6
--- ══════════════════════════════════════════════════════════
+-- ── ESP объекты (4 линии бокс + текст + HP + trace) ──────
 local ESPData = {}
-local NPCCache = {}
+
+local function newESPEntry(col)
+    local function L(c, th)
+        local l = D.new("Line")
+        l.Color=c or col; l.Thickness=th or 1
+        l.Transparency=0; l.Visible=false
+        return l
+    end
+    local function T(sz)
+        local t = D.new("Text")
+        t.Size=sz or CFG.TextSize; t.Center=true
+        t.Outline=true; t.OutlineColor=Color3.new(0,0,0)
+        t.Font=FONT; t.Transparency=0
+        t.Color=col; t.Text=""; t.Visible=false
+        return t
+    end
+    return {
+        bTop   = L(col, CFG.BoxThick),   -- верхняя грань
+        bBot   = L(col, CFG.BoxThick),   -- нижняя грань
+        bLeft  = L(col, CFG.BoxThick),   -- левая грань
+        bRight = L(col, CFG.BoxThick),   -- правая грань
+        name   = T(CFG.TextSize),
+        dist   = T(CFG.TextSize),
+        hpBg   = L(Color3.fromRGB(30,30,30), CFG.HPBarW),
+        hpFill = L(Color3.fromRGB(80,255,80), CFG.HPBarW),
+        trace  = L(CFG.ColLine, 1),
+    }
+end
+
+local function killESP(e)
+    if not e then return end
+    for _, k in ipairs({"bTop","bBot","bLeft","bRight","name","dist","hpBg","hpFill","trace"}) do
+        if e[k] then pcall(function() e[k]:Destroy() end) end
+    end
+end
+
+local function hideESP(e)
+    if not e then return end
+    for _, k in ipairs({"bTop","bBot","bLeft","bRight","name","dist","hpBg","hpFill","trace"}) do
+        if e[k] then e[k].Visible=false end
+    end
+end
 
 local function espClear(key)
-    local d = ESPData[key]; if not d then return end
-    kill(d.box); kill(d.name); kill(d.dist)
-    kill(d.hpBg); kill(d.hpFill); kill(d.line)
-    ESPData[key] = nil
-    skelClear(key)
+    local e = ESPData[key]; if not e then return end
+    killESP(e); ESPData[key]=nil; skelClear(key)
 end
 
--- v25.6: hide без уничтожения объектов — reuse при возврате в зону
 local function espHideKey(key)
-    local d = ESPData[key]; if not d then return end
-    hide(d.box); hide(d.name); hide(d.dist)
-    hide(d.hpBg); hide(d.hpFill); hide(d.line)
-    skelHide(key)
+    local e = ESPData[key]; if not e then return end
+    hideESP(e); skelHide(key)
 end
 
--- v25.6: NaN-guard: MaxHealth==0 или NaN → ratio=0
+-- ── HP утилиты ───────────────────────────────────────────
 local function safeRatio(hum)
     local mx = hum.MaxHealth
-    if not mx or mx ~= mx or mx <= 0 then return 0 end
+    if not mx or mx ~= mx or mx <= 0 then return 1 end
     local r = hum.Health / mx
-    if r ~= r then return 0 end  -- NaN check
+    if r ~= r then return 1 end
     return math.clamp(r, 0, 1)
 end
 
 local function hpColor(ratio)
     if ratio > 0.5 then
-        local t = (1 - ratio) * 2
-        return Color3.fromRGB(math.round(t * 255), 255, 0)
+        return Color3.fromRGB(math.round((1-ratio)*2*255), 255, 0)
     else
-        local t = ratio * 2
-        return Color3.fromRGB(255, math.round(t * 255), 0)
+        return Color3.fromRGB(255, math.round(ratio*2*255), 0)
     end
 end
 
-local function espDraw(key, char, hum, dist, color, displayName)
-    -- dead/invalid guard
-    if not char or not char.Parent then espClear(key); return end
-    if not hum or not hum.Parent or hum.Health <= 0 then espClear(key); return end
+-- ── Получить box через GetBoundingBox + GetPivot ─────────
+-- Метод взят из реальных Project Delta ESP скриптов (Nafe03/project-delta)
+-- Не зависит от Transparency, работает с любым ригом
+local function getCharQuad(char)
+    if not Cam then return nil end
 
-    local box = espBoxAt(char)
-    if not box then espHideKey(key); return end
+    -- GetPivot — центр модели
+    local ok1, pivot = pcall(function() return char:GetPivot() end)
+    if not ok1 or not pivot then return nil end
 
-    -- Аллоцируем объекты Drawing один раз
-    if not ESPData[key] then
-        ESPData[key] = {
-            box    = mkSquare(color, false, CFG.BoxThick, 0),
-            name   = mkText("", color, Vector2.new(), CFG.TextSize, 0),
-            dist   = mkText("", CFG.ColDistText, Vector2.new(), CFG.TextSize, 0),
-            hpBg   = mkSquare(Color3.new(0,0,0), true, 1, 0.5),
-            hpFill = mkSquare(Color3.fromRGB(255,255,0), true, 1, 0),
-            line   = mkLine(CFG.ColLine, 2, 0),
-        }
+    -- GetBoundingBox — реальный размер
+    local ok2, bbcf, bbsize = pcall(function() return char:GetBoundingBox() end)
+    if not ok2 or not bbsize then return nil end
+
+    -- Проверяем HumanoidRootPart для offset
+    local hrp = char:FindFirstChild("HumanoidRootPart")
+    if not hrp then return nil end
+
+    -- Offset R6: смещаем pivot вниз как в оригинальном ESP.lua
+    local hum = char:FindFirstChildOfClass("Humanoid")
+    local isR6 = hum and hum.RigType == Enum.HumanoidRigType.R6
+    if isR6 then
+        pivot = pivot * CFrame.new(0, -1.75, 0)
     end
-    local d = ESPData[key]
 
-    local name = displayName or tostring(char.Name or "?")
-    name = name:sub(1, 24)
+    local halfX = math.clamp(bbsize.X, 1, 15) / 2
+    local halfY = math.clamp(bbsize.Y, 1, 15) / 2
 
+    -- 4 угловые точки в мировом пространстве
+    local topRight    = (pivot * CFrame.new(-halfX,  halfY, 0)).Position
+    local topLeft     = (pivot * CFrame.new( halfX,  halfY, 0)).Position
+    local bottomLeft  = (pivot * CFrame.new( halfX, -halfY, 0)).Position
+    local bottomRight = (pivot * CFrame.new(-halfX, -halfY, 0)).Position
+    local boxTop      = (pivot * CFrame.new(0,  halfY + 0.3, 0)).Position
+    local boxBottom   = (pivot * CFrame.new(0, -halfY, 0)).Position
+
+    -- Проецируем на экран
+    local sTR, okTR = w2s(topRight)
+    local sTL, okTL = w2s(topLeft)
+    local sBL, okBL = w2s(bottomLeft)
+    local sBR, okBR = w2s(bottomRight)
+
+    -- Хотя бы один угол на экране — рисуем
+    if not (okTR or okTL or okBL or okBR) then return nil end
+
+    local sTop,    _ = w2s(boxTop)
+    local sBottom, _ = w2s(boxBottom)
+    local sPivot,  _ = w2s(pivot.Position)
+
+    return {
+        TR=sTR, TL=sTL, BL=sBL, BR=sBR,
+        top=sTop, bottom=sBottom, pivot=sPivot,
+        cx = sPivot.X,
+    }
+end
+
+-- ── Основной draw одного entity ──────────────────────────
+local function espDraw(key, char, hum, dist, col, displayName)
+    if not char or not char.Parent  then espClear(key); return end
+    if not hum  or not hum.Parent   then espClear(key); return end
+    if hum.Health <= 0              then espClear(key); return end
+
+    local q = getCharQuad(char)
+    if not q then espHideKey(key); return end
+
+    if not ESPData[key] then
+        ESPData[key] = newESPEntry(col)
+    end
+    local e = ESPData[key]
+
+    local th = CFG.BoxThick
+
+    -- ── Box (4 линии: top, bottom, left, right) ──────────
     if CFG.ShowBoxes then
-        setBox(d.box, box.x-1, box.y-1, box.w+2, box.h+2, color, 0)
-    else hide(d.box) end
+        -- top: TL → TR
+        e.bTop.From=q.TL; e.bTop.To=q.TR; e.bTop.Color=col; e.bTop.Thickness=th; e.bTop.Visible=true
+        -- bottom: BL → BR
+        e.bBot.From=q.BL; e.bBot.To=q.BR; e.bBot.Color=col; e.bBot.Thickness=th; e.bBot.Visible=true
+        -- left: TL → BL
+        e.bLeft.From=q.TL; e.bLeft.To=q.BL; e.bLeft.Color=col; e.bLeft.Thickness=th; e.bLeft.Visible=true
+        -- right: TR → BR
+        e.bRight.From=q.TR; e.bRight.To=q.BR; e.bRight.Color=col; e.bRight.Thickness=th; e.bRight.Visible=true
+    else
+        e.bTop.Visible=false; e.bBot.Visible=false
+        e.bLeft.Visible=false; e.bRight.Visible=false
+    end
 
+    -- ── Имя ──────────────────────────────────────────────
     if CFG.ShowName then
-        setT(d.name, name, color, Vector2.new(box.cx, box.y - 16), CFG.TextSize, 0)
-    else hide(d.name) end
+        local lbl = (displayName or char.Name):sub(1,24)
+        e.name.Text=lbl; e.name.Color=col; e.name.Size=CFG.TextSize
+        e.name.Position=Vector2.new(q.cx, q.top.Y - CFG.TextSize - 2)
+        e.name.Visible=true
+    else
+        e.name.Visible=false
+    end
 
+    -- ── Дистанция ─────────────────────────────────────────
     if CFG.ShowDistance then
-        setT(d.dist, dist.."st", CFG.ColDistText, Vector2.new(box.cx, box.bot + 4), CFG.TextSize, 0)
-    else hide(d.dist) end
+        e.dist.Text=tostring(dist).."st"; e.dist.Color=CFG.ColDistText
+        e.dist.Size=CFG.TextSize
+        e.dist.Position=Vector2.new(q.cx, q.bottom.Y + 3)
+        e.dist.Visible=true
+    else
+        e.dist.Visible=false
+    end
 
+    -- ── HP бар (вертикальный, слева от бокса) ────────────
     if CFG.ShowHP then
         local ratio = safeRatio(hum)
-        local hpX = box.x - CFG.HPBarW - 3
-        setBox(d.hpBg, hpX, box.y, CFG.HPBarW, box.h, Color3.new(0,0,0), 0.5)
+        local barW  = CFG.HPBarW
+        -- X позиция: левый край бокса минус отступ
+        local leftX = math.min(q.TL.X, q.BL.X) - barW - 2
+        local topY  = q.top.Y
+        local botY  = q.bottom.Y
+        local height = botY - topY
+
+        -- фон
+        e.hpBg.From=Vector2.new(leftX, topY); e.hpBg.To=Vector2.new(leftX, botY)
+        e.hpBg.Color=Color3.fromRGB(30,30,30); e.hpBg.Thickness=barW
+        e.hpBg.Transparency=0.4; e.hpBg.Visible=true
+
+        -- заливка HP
         if ratio > 0.01 then
-            local fh = box.h * ratio
-            local fy = box.y + box.h - fh
-            setBox(d.hpFill, hpX, fy, CFG.HPBarW, fh, hpColor(ratio), 0)
+            local fillTopY = botY - height * ratio
+            e.hpFill.From=Vector2.new(leftX, fillTopY); e.hpFill.To=Vector2.new(leftX, botY)
+            e.hpFill.Color=hpColor(ratio); e.hpFill.Thickness=barW
+            e.hpFill.Transparency=0; e.hpFill.Visible=true
         else
-            hide(d.hpFill)
+            e.hpFill.Visible=false
         end
     else
-        hide(d.hpBg); hide(d.hpFill)
+        e.hpBg.Visible=false; e.hpFill.Visible=false
     end
 
+    -- ── Trace line ────────────────────────────────────────
     if CFG.ShowLines then
         local sb = getScreenBottom()
-        setLine(d.line, sb, Vector2.new(box.cx, box.bot), CFG.ColLine, 0)
-    else hide(d.line) end
+        e.trace.From=sb; e.trace.To=Vector2.new(q.cx, q.bottom.Y)
+        e.trace.Color=CFG.ColLine; e.trace.Thickness=1
+        e.trace.Transparency=0; e.trace.Visible=true
+    else
+        e.trace.Visible=false
+    end
 
-    skelDraw(key, char, color)
+    -- ── Скелет ───────────────────────────────────────────
+    skelDraw(key, char, col)
 end
 
 -- ══════════════════════════════════════════════════════════
--- v25.6: espRender
--- Игроки: espHideKey за дальностью (не espClear) — reuse Drawing
--- NPC: dead-list после pairs-цикла — нет mutation во время итерации
+-- v26.0: NPC cache — широкий скан
+-- ══════════════════════════════════════════════════════════
+local NPCCache = {}
+
+local NPC_ROOTS = {
+    "Bots","NPCs","Entities","Enemies","Mobs",
+    "Characters","AI","Bandits","Guards","World","Map","Level",
+}
+
+local function getNPCDisplayName(m)
+    local dn = m:GetAttribute("DisplayName")
+    if dn and type(dn)=="string" and dn~="" then return dn:sub(1,24) end
+    local an = m:GetAttribute("Name")
+    if an and type(an)=="string" and an~="" then return an:sub(1,24) end
+    local base = m.Name:gsub("_%d+$","")
+    return (base~="" and base or "Bot"):sub(1,24)
+end
+
+local function buildPlayerCharSet()
+    local s = {}
+    for _, p in ipairs(Players:GetPlayers()) do
+        if p.Character then s[p.Character]=true end
+    end
+    return s
+end
+
+local function updateNPCCache()
+    local playerChars = buildPlayerCharSet()
+    local stillSeen   = {}
+
+    local function tryAdd(m)
+        if not m or not m:IsA("Model") then return end
+        if m == LP.Character            then return end
+        if playerChars[m]               then return end
+        local hum = m:FindFirstChildOfClass("Humanoid")
+        local hrp = m:FindFirstChild("HumanoidRootPart")
+        if not hum or not hrp or hum.Health <= 0 then return end
+        stillSeen[m] = true
+        if NPCCache[m] then
+            NPCCache[m].hrp=hrp; NPCCache[m].hum=hum
+        else
+            NPCCache[m] = {
+                hrp=hrp, hum=hum,
+                dist=distM(hrp.Position),
+                displayName=getNPCDisplayName(m),
+            }
+        end
+    end
+
+    local function scanFolder(folder, depth)
+        if not folder or depth > 4 then return end
+        for _, child in ipairs(folder:GetChildren()) do
+            tryAdd(child)
+            if child:IsA("Folder") or child:IsA("Model") then
+                scanFolder(child, depth+1)
+            end
+        end
+    end
+
+    -- AiZones — главный контейнер ботов в Project Delta
+    local az = Workspace:FindFirstChild("AiZones")
+    if az then
+        for _, zone in ipairs(az:GetChildren()) do
+            scanFolder(zone, 0)
+        end
+    end
+
+    -- Дополнительные корни
+    for _, rootName in ipairs(NPC_ROOTS) do
+        local root = Workspace:FindFirstChild(rootName)
+        if root then scanFolder(root, 0) end
+    end
+
+    -- Широкий fallback: Workspace первый уровень
+    -- (ловит ботов прямо в Workspace)
+    for _, m in ipairs(Workspace:GetChildren()) do
+        tryAdd(m)
+    end
+
+    -- Удаляем despawned/мёртвых
+    local gone = nil
+    for m in pairs(NPCCache) do
+        if not stillSeen[m] then
+            if not gone then gone={} end
+            gone[#gone+1]=m
+        end
+    end
+    if gone then
+        for _, m in ipairs(gone) do
+            espClear(m); NPCCache[m]=nil
+        end
+    end
+end
+
+-- ══════════════════════════════════════════════════════════
+-- v26.0: espRender — без mutation NPCCache во время итерации
 -- ══════════════════════════════════════════════════════════
 local function espRender()
     if not Cam then return end
     local seen = {}
 
-    -- ── Игроки ──────────────────────────────────────────
+    -- ── Игроки ───────────────────────────────────────────
     if CFG.ShowPlayers then
         for _, p in ipairs(Players:GetPlayers()) do
             if p == LP then continue end
@@ -588,14 +719,13 @@ local function espRender()
             local char = p.Character
             local hum  = char and char:FindFirstChildOfClass("Humanoid")
             local hrp  = char and char:FindFirstChild("HumanoidRootPart")
-            if hum and hrp and hum.Health > 0 and char.Parent then
+            if char and hum and hrp and hum.Health > 0 then
                 local d = distM(hrp.Position)
                 if d <= CFG.MaxDistPlayer then
                     seen[p] = true
-                    local pname = p.DisplayName ~= "" and p.DisplayName or p.Name
-                    espDraw(p, char, hum, d, CFG.ColPlayer, pname)
+                    local name = p.DisplayName ~= "" and p.DisplayName or p.Name
+                    espDraw(p, char, hum, d, CFG.ColPlayer, name)
                 else
-                    -- v25.6: hide вместо clear — объекты живут, reuse
                     espHideKey(p)
                 end
             else
@@ -604,17 +734,14 @@ local function espRender()
         end
     end
 
-    -- ── NPC ─────────────────────────────────────────────
-    if CFG.ShowNPCs and NPCCache then
-        -- v25.6: накапливаем ключи для удаления — нет mutation в pairs
+    -- ── NPC / Боты ───────────────────────────────────────
+    if CFG.ShowNPCs then
         local toRemove = nil
-
         for m, data in pairs(NPCCache) do
-            -- dead/invalid check до dist
             if not m.Parent or not data.hum or not data.hum.Parent
                 or data.hum.Health <= 0 then
-                if not toRemove then toRemove = {} end
-                toRemove[#toRemove+1] = m
+                if not toRemove then toRemove={} end
+                toRemove[#toRemove+1]=m
             else
                 local d = data.hrp and data.hrp.Parent
                     and distM(data.hrp.Position) or 99999
@@ -627,17 +754,14 @@ local function espRender()
                 end
             end
         end
-
-        -- Чистим мёртвых после цикла
         if toRemove then
             for _, m in ipairs(toRemove) do
-                espClear(m)
-                NPCCache[m] = nil
+                espClear(m); NPCCache[m]=nil
             end
         end
     end
 
-    -- Уничтожаем Drawing для объектов которых нет ни в игроках ни в NPC
+    -- Уничтожаем Drawing для исчезнувших entity
     for key in pairs(ESPData) do
         if not seen[key] then espClear(key) end
     end
@@ -679,107 +803,6 @@ local function getWeapon(player)
         end
     end
     WCache[player.Name]={w=w,t=now}; return w
-end
-
--- ══════════════════════════════════════════════════════════
--- v25.6: NPC cache
--- updateNPCCache: не пересоздаёт живые записи если hrp.Parent
--- tryAdd: dead-check (Health>0) до добавления в кэш
--- ══════════════════════════════════════════════════════════
-local NPC_ROOTS = {
-    "Bots","NPCs","Entities","Enemies","Mobs",
-    "Characters","AI","Bandits","Guards",
-}
-
-local function buildPlayerCharSet()
-    local set = {}
-    for _, p in ipairs(Players:GetPlayers()) do
-        if p.Character then set[p.Character] = true end
-    end
-    return set
-end
-
-local function getNPCDisplayName(m)
-    local dn = m:GetAttribute("DisplayName")
-    if dn and type(dn)=="string" and dn~="" then return dn:sub(1,24) end
-    local an = m:GetAttribute("Name")
-    if an and type(an)=="string" and an~="" then return an:sub(1,24) end
-    local base = m.Name:gsub("_%d+$","")
-    return (base ~= "" and base or "Bot"):sub(1,24)
-end
-
-local function updateNPCCache()
-    local playerChars = buildPlayerCharSet()
-
-    -- v25.6: помечаем все записи как "не найдено" — переиспользуем живые
-    local stillSeen = {}
-
-    local function tryAdd(m)
-        if not m or not m:IsA("Model") then return end
-        if m == LP.Character then return end
-        if playerChars[m] then return end
-
-        local hum = m:FindFirstChildOfClass("Humanoid")
-        local hrp = m:FindFirstChild("HumanoidRootPart")
-
-        -- v25.6: dead-check до добавления
-        if not hum or not hrp or hum.Health <= 0 then return end
-
-        stillSeen[m] = true
-
-        if NPCCache[m] then
-            -- обновляем только живые поля, не пересоздаём
-            NPCCache[m].hrp = hrp
-            NPCCache[m].hum = hum
-            -- displayName не меняется в игре
-        else
-            NPCCache[m] = {
-                hrp         = hrp,
-                hum         = hum,
-                dist        = distM(hrp.Position),
-                displayName = getNPCDisplayName(m),
-            }
-        end
-    end
-
-    local az = Workspace:FindFirstChild("AiZones")
-    if az then
-        for _, zone in ipairs(az:GetChildren()) do
-            for _, m in ipairs(zone:GetChildren()) do tryAdd(m) end
-            if zone:IsA("Folder") or zone:IsA("Model") then
-                for _, sub in ipairs(zone:GetChildren()) do
-                    for _, m in ipairs(sub:GetChildren()) do tryAdd(m) end
-                end
-            end
-        end
-    end
-
-    for _, rootName in ipairs(NPC_ROOTS) do
-        local root = Workspace:FindFirstChild(rootName)
-        if root then
-            for _, m in ipairs(root:GetChildren()) do tryAdd(m) end
-            for _, child in ipairs(root:GetChildren()) do
-                if child:IsA("Folder") or child:IsA("Model") then
-                    for _, m in ipairs(child:GetChildren()) do tryAdd(m) end
-                end
-            end
-        end
-    end
-
-    -- Удаляем записи которые пропали из мира (despawn, смерть)
-    local gone = nil
-    for m in pairs(NPCCache) do
-        if not stillSeen[m] then
-            if not gone then gone = {} end
-            gone[#gone+1] = m
-        end
-    end
-    if gone then
-        for _, m in ipairs(gone) do
-            espClear(m)
-            NPCCache[m] = nil
-        end
-    end
 end
 
 -- ══════════════════════════════════════════════════════════
@@ -1088,7 +1111,7 @@ local function drawLootLayer()
 end
 
 -- ══════════════════════════════════════════════════════════
--- Hitmarker — O(1) swap-with-last pool
+-- Hitmarker — НЕ ТРОНУТО
 -- ══════════════════════════════════════════════════════════
 local HM_LINES={}; local HM_POOL={}
 
@@ -1171,7 +1194,7 @@ local function connectHitEvent()
 end
 
 -- ══════════════════════════════════════════════════════════
--- Radar — indexed blip reset
+-- Radar — НЕ ТРОНУТО
 -- ══════════════════════════════════════════════════════════
 local RadObjs={}; local Blips={}; local BlipN=0
 
@@ -1367,7 +1390,7 @@ local function showInventory(player)
 end
 
 -- ══════════════════════════════════════════════════════════
--- Aimbot — Velocity fallback, FOV object lifetime fix
+-- Aimbot — НЕ ТРОНУТО
 -- ══════════════════════════════════════════════════════════
 local aimTarget=nil; local aimLockUntil=0; local fovObj=nil; local prevTargetHP=nil
 
@@ -1458,7 +1481,7 @@ local function updateAim()
 end
 
 -- ══════════════════════════════════════════════════════════
--- Render loop — Heartbeat primary (Delta Android)
+-- Render loop — Heartbeat (Delta Android)
 -- ══════════════════════════════════════════════════════════
 local lastLoot=0; local LOOT_INT=0.5; local conn=nil
 local NPC_UPD_INT=0.8; local lastNPCUpd=0
@@ -1468,7 +1491,7 @@ local function renderFrame()
     local now=tick()
 
     if now-lastNPCUpd >= NPC_UPD_INT then
-        lastNPCUpd = now
+        lastNPCUpd=now
         pcall(updateNPCCache)
     end
 
@@ -1535,8 +1558,8 @@ do
 end
 
 local Win=RF:CreateWindow({
-    Name="OLLIE HUB  v25.6", LoadingTitle="OLLIE HUB",
-    LoadingSubtitle="ESP+ v25.6  Android/Delta", Theme="Default",
+    Name="OLLIE HUB  v26.0", LoadingTitle="OLLIE HUB",
+    LoadingSubtitle="ESP+ v26.0  Android/Delta", Theme="Default",
     ToggleUIKeybind="K", ConfigurationSaving={Enabled=false},
     Discord={Enabled=false}, KeySystem=false,
 })
@@ -1685,11 +1708,10 @@ T5:CreateDropdown({Name="Игрок", Options=invPlayerOptions, CurrentOption={"
 T5:CreateButton({Name="Показать инвентарь", Callback=function() showInventory(selectedInvPlayer) end})
 
 T5:CreateSection("Инфо")
-T5:CreateLabel("OLLIE HUB v25.6 — Android/Delta build")
+T5:CreateLabel("OLLIE HUB v26.0 — Android/Delta build")
 T5:CreateLabel("Игроки — красный / NPC — зелёный")
-T5:CreateLabel("NPC: AiZones + Bots + NPCs + Entities + Enemies")
-T5:CreateLabel("     + Mobs + Characters + AI + Bandits + Guards")
-T5:CreateLabel("Скелет ESP: авто R6/R15, оранжевый")
+T5:CreateLabel("ESP: GetBoundingBox+GetPivot, 4-line box")
+T5:CreateLabel("NPC: AiZones + широкий Workspace скан")
 T5:CreateLabel("Toggle UI: K    Aimbot: ПКМ")
 
 StartHub()
