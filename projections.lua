@@ -1,25 +1,13 @@
 -- ╔══════════════════════════════════════════════════════════════════╗
--- ║        OLLIE HUB v26.2  ·  Project Delta (Android)              ║
+-- ║        OLLIE HUB v26.3  ·  Project Delta (Android)              ║
 -- ║        ESP: box, line, hp, distance, name, skeleton             ║
--- ║        Игроки — КРАСНЫЙ, NPC/Боты — ЗЕЛЁНЫЙ                    ║
--- ║        Line — обычный КРАСНЫЙ RGB(255,0,0)                      ║
--- ║  v26.0 УЛУЧШЕНИЯ (лут НЕ ТРОНУТ):                               ║
--- ║   • NPC ESP: исправлен поиск частей тела для моделей Delta       ║
--- ║   • NPC ESP: проверка через GetDescendants + fallback на HRP     ║
--- ║   • NPC ESP: espBoxAt теперь принимает fallback-размер           ║
--- ║   • NPC ESP: мёртвые/удалённые NPC мгновенно очищаются          ║
--- ║   • Скелет NPC: tryR6/R15 авто по UpperTorso, robust find       ║
--- ║   • Аим v26: silent aim (CFrame без lerp при высокой скорости)   ║
--- ║   • Аим: closest-to-crosshair приоритет + min HP filter          ║
--- ║   • Аим: target revalidation каждый кадр (health+parent check)   ║
--- ║   • Аим: AimKey выбирается (ПКМ / Touch)                        ║
--- ║   • Аим: AimSmoothing улучшен — реальный lerp factor             ║
--- ║   • Безопасность: Camera CFrame guard (не ломает cutscene)       ║
--- ║   • Безопасность: pcall на каждый Camera.CFrame write            ║
--- ║   • v26.2: espBoxAt переписан на GetBoundingBox (точный, быстр) ║
--- ║     только Z>0, X/Y не режем; ширина через FOV-проекцию size.X  ║
--- ║     fallback: HRP → первый BasePart, height clamp [1..12]        ║
--- ║   • v25.5 оптимизации сохранены                                  ║
+-- ║  v26.3 HOTFIX (ESP resurrection, Delta Android):                ║
+-- ║   • Drawing safe-init: pcall на доступ к Drawing                ║
+-- ║   • все mk* (Text/Square/Line/Circle/BoxLines) — nil-safe       ║
+-- ║   • espBoxAt переписан: Head→HRP→Legs, без GetBoundingBox       ║
+-- ║   • espDraw: guard на пустой box (Drawing не создался)          ║
+-- ║   • espClear/espHide — nil-safe                                 ║
+-- ║   • убраны подписи про красный/зелёный                          ║
 -- ║  НЕ ТРОНУТО: лут, лут-ESP, контейнеры, дропы, выходы, квесты.  ║
 -- ╚══════════════════════════════════════════════════════════════════╝
 
@@ -31,17 +19,26 @@ local UIS        = game:GetService("UserInputService")
 local RS         = game:GetService("ReplicatedStorage")
 local LP         = Players.LocalPlayer
 
-print("[OLLIE HUB v26.2] Android/Delta build loaded")
+print("[OLLIE HUB v26.3] Android/Delta build loaded")
 
-local D = Drawing
-if not D then warn("[OLLIE] Drawing API недоступен"); return end
+-- ── Drawing safe init ─────────────────────────────────────
+local D
+do
+    local ok, d = pcall(function() return Drawing end)
+    if ok and d then D = d
+    else warn("[OLLIE] Drawing API недоступен — ESP отключён"); return end
+end
 
-local FONT = Drawing.Fonts
-    and (Drawing.Fonts.Plex or Drawing.Fonts.Monospace or Drawing.Fonts.UI)
-    or 2
+local FONT = 2
+pcall(function()
+    if Drawing.Fonts then
+        FONT = Drawing.Fonts.Plex or Drawing.Fonts.Monospace
+              or Drawing.Fonts.UI or 2
+    end
+end)
 
 local CIRCLE_OK = pcall(function()
-    local c = D.new("Circle"); c.Filled = true; c:Destroy()
+    local c = D.new("Circle"); c.Filled = true; pcall(function() c:Destroy() end)
 end)
 
 -- ══════════════════════════════════════════════════════════
@@ -148,8 +145,8 @@ local CFG = {
     -- Aimbot v26
     AimOn            = false,
     AimFOV           = 120,
-    AimSpeed         = 0.14,       -- 0.01..0.5 (выше = быстрее)
-    AimSmoothing     = 6,          -- 1..20 (выше = плавнее/медленнее)
+    AimSpeed         = 0.14,
+    AimSmoothing     = 6,
     AimPlayers       = true,
     AimNPCs          = false,
     AimPart          = "Head",
@@ -158,11 +155,10 @@ local CFG = {
     AimLockDuration  = 0.5,
     ShowFOVCircle    = true,
     ColFOV           = Color3.fromRGB(255, 255, 255),
-    -- v26 новые опции аима
-    AimSilent        = false,      -- Silent aim: мгновенный snap без lerp
-    AimMinHP         = 0,          -- Минимальный HP цели (0 = любой)
-    AimRecheckHz     = 0.05,       -- Частота повторного поиска цели (сек)
-    AimTouchMode     = false,      -- Автоаим для мобильных (без кнопки)
+    AimSilent        = false,
+    AimMinHP         = 0,
+    AimRecheckHz     = 0.05,
+    AimTouchMode     = false,
 }
 
 -- ── Price / Weapon maps ────────────────────────────────────
@@ -258,18 +254,22 @@ local function smoothStep(t)
 end
 
 -- ══════════════════════════════════════════════════════════
--- Drawing helpers
+-- Drawing helpers — v26.3 nil-safe
 -- ══════════════════════════════════════════════════════════
 local function mkText(txt, col, pos, sz, trans)
-    local d = D.new("Text")
+    local ok, d = pcall(D.new, "Text")
+    if not ok or not d then return nil end
     d.Text=safeStr(txt); d.Color=col; d.Size=sz or CFG.TextSize
     d.Center=true; d.Outline=true; d.OutlineColor=Color3.new(0,0,0)
-    d.Position=pos; d.Font=FONT; d.Transparency=trans or 0; d.Visible=true
+    d.Position=pos or Vector2.new(); d.Font=FONT
+    d.Transparency=trans or 0; d.Visible=true
     return {obj=d}
 end
 
 local function mkSquare(col, filled, thick, trans)
-    local s=D.new("Square"); s.Color=col; s.Filled=filled or false
+    local ok, s = pcall(D.new, "Square")
+    if not ok or not s then return nil end
+    s.Color=col; s.Filled=filled or false
     s.Visible=true; s.Thickness=thick or 1; s.Transparency=trans or 0
     return {obj=s}
 end
@@ -277,26 +277,35 @@ end
 local function mkBoxLines(col, thick, trans)
     local t = {}
     for i=1,4 do
-        local l = D.new("Line")
-        l.Color = col; l.Thickness = thick or 2
-        l.Transparency = trans or 0; l.Visible = true
-        t[i] = {obj = l}
+        local ok, l = pcall(D.new, "Line")
+        if ok and l then
+            l.Color = col; l.Thickness = thick or 2
+            l.Transparency = trans or 0; l.Visible = true
+            t[i] = {obj = l}
+        else
+            t[i] = nil
+        end
     end
     return t
 end
 
 local function mkLine(col, thick, trans)
-    local l=D.new("Line"); l.Color=col; l.Thickness=thick or 1
+    local ok, l = pcall(D.new, "Line")
+    if not ok or not l then return nil end
+    l.Color=col; l.Thickness=thick or 1
     l.Transparency=trans or 0; l.Visible=true; return {obj=l}
 end
 
 local function mkCircle(col, radius, filled, trans)
     if not CIRCLE_OK then
-        local s = D.new("Square"); s.Color=col; s.Filled=true
+        local ok, s = pcall(D.new, "Square")
+        if not ok or not s then return nil end
+        s.Color=col; s.Filled=true
         s.Transparency=trans or 0.85; s.Visible=true
         return {obj=s, isSq=true}
     end
-    local c = D.new("Circle")
+    local ok, c = pcall(D.new, "Circle")
+    if not ok or not c then return nil end
     c.Color=col; c.Filled=filled ~= false; c.NumSides=16
     c.Radius=radius or 5; c.Transparency=trans or 0.85; c.Visible=true
     return {obj=c, isSq=false}
@@ -337,84 +346,61 @@ local function setLine(e, fr, to, col, trans)
 end
 
 -- ══════════════════════════════════════════════════════════
--- v26.3: espBoxAt — надёжный, через Head + HRP + Legs
--- Не использует GetBoundingBox (нестабилен на Delta Android)
--- Только Z>0, X/Y не режем совсем
+-- v26.3: espBoxAt — Head→HRP→Legs, без GetBoundingBox
 -- ══════════════════════════════════════════════════════════
 local function espBoxAt(char)
-    if not char or not char.Parent then return nil end
-    if not Cam then return nil end
-
+    if not char or not char.Parent or not Cam then return nil end
     local vp = Cam.ViewportSize
 
-    -- Ищем ключевые части: голова, торс, ноги
     local head = char:FindFirstChild("Head")
     local hrp  = char:FindFirstChild("HumanoidRootPart")
-    local torso = char:FindFirstChild("UpperTorso")
+        or char:FindFirstChild("UpperTorso")
         or char:FindFirstChild("Torso")
-    -- Ноги: нижняя точка
-    local legL = char:FindFirstChild("LeftFoot")
-        or char:FindFirstChild("Left Leg")
-        or char:FindFirstChild("LeftLowerLeg")
-    local legR = char:FindFirstChild("RightFoot")
-        or char:FindFirstChild("Right Leg")
-        or char:FindFirstChild("RightLowerLeg")
 
-    -- Нужен хотя бы HRP
-    local anchor = hrp or torso or head
-        or char:FindFirstChildWhichIsA("BasePart")
-    if not anchor then return nil end
+    if not hrp then return nil end
 
-    -- Вычисляем topWorld (голова) и botWorld (ноги) по позициям частей
-    local topPos, botPos
-
+    local topPos
     if head then
         topPos = head.Position + Vector3.new(0, head.Size.Y * 0.5 + 0.15, 0)
-    elseif anchor then
-        topPos = anchor.Position + Vector3.new(0, 3.2, 0)
+    else
+        topPos = hrp.Position + Vector3.new(0, 3.2, 0)
     end
 
+    local legL = char:FindFirstChild("LeftFoot")
+        or char:FindFirstChild("LeftLeg")
+        or char:FindFirstChild("LeftLowerLeg")
+        or char:FindFirstChild("Left Leg")
+    local legR = char:FindFirstChild("RightFoot")
+        or char:FindFirstChild("RightLeg")
+        or char:FindFirstChild("RightLowerLeg")
+        or char:FindFirstChild("Right Leg")
+
+    local botPos
     if legL and legR then
-        local ly = math.min(legL.Position.Y, legR.Position.Y)
-        botPos = Vector3.new(anchor.Position.X, ly - 0.2, anchor.Position.Z)
+        local ly = math.min(legL.Position.Y, legR.Position.Y) - 0.2
+        botPos = Vector3.new(hrp.Position.X, ly, hrp.Position.Z)
     elseif legL then
         botPos = legL.Position - Vector3.new(0, 0.2, 0)
     elseif legR then
         botPos = legR.Position - Vector3.new(0, 0.2, 0)
     else
-        -- Нет ног — считаем от торса вниз ~3 ступни
-        botPos = anchor.Position - Vector3.new(0, 3.0, 0)
+        botPos = hrp.Position - Vector3.new(0, 3.0, 0)
     end
 
-    if not topPos or not botPos then return nil end
-
-    -- Проецируем на экран
     local spTop = Cam:WorldToViewportPoint(topPos)
     local spBot = Cam:WorldToViewportPoint(botPos)
-
-    -- Голова за камерой — не рисуем
     if spTop.Z <= 0 then return nil end
 
-    local topY = spTop.Y
-    local botY = spBot.Y
-
-    -- Ноги за плоскостью камеры — clamp к низу экрана
+    local topY, botY = spTop.Y, spBot.Y
     if spBot.Z <= 0 then botY = vp.Y - 4 end
-
-    -- Clamp по Y экрана
-    if topY < 0    then topY = 0    end
-    if topY > vp.Y then topY = vp.Y end
-    if botY < 0    then botY = 0    end
-    if botY > vp.Y then botY = vp.Y end
+    topY = math.clamp(topY, 0, vp.Y)
+    botY = math.clamp(botY, 0, vp.Y)
 
     local h = botY - topY
-    if h < 4 then return nil end
+    if h < 6 then return nil end
+    local w = math.max(h * 0.5, 12)
 
-    -- Ширина: половина высоты (стандартное соотношение персонажа)
-    local w = math.max(h * 0.5, 10)
-
-    -- cx: X-координата центра (от головы или HRP)
-    local refPart = head or hrp or anchor
+    local refPart = head or hrp
     local spRef = Cam:WorldToViewportPoint(refPart.Position)
     local cx = spRef.X
 
@@ -430,7 +416,7 @@ local function espBoxAt(char)
 end
 
 -- ══════════════════════════════════════════════════════════
--- v26: Skeleton ESP (robust find для NPC)
+-- Skeleton ESP (robust find для NPC)
 -- ══════════════════════════════════════════════════════════
 local SKEL_R15 = {
     {"Head",          "UpperTorso"},
@@ -477,11 +463,9 @@ local function getSkelPairs(char)
     return SKEL_R6
 end
 
--- v26: findPart — ищет рекурсивно (нужно для NPC с вложенными моделями)
 local function findPartDeep(char, name)
     local p = char:FindFirstChild(name)
     if p then return p end
-    -- рекурсивный поиск только 1 уровень глубже (производительность)
     for _, child in ipairs(char:GetChildren()) do
         if child:IsA("Model") or child:IsA("Folder") then
             local pp = child:FindFirstChild(name)
@@ -518,7 +502,7 @@ local function skelDraw(key, char, col)
         local partA = findPartDeep(char, pair[1])
         local partB = findPartDeep(char, pair[2])
         local line  = d.lines[idx]
-        if partA and partB then
+        if partA and partB and line then
             local spA, okA = w2s(partA.Position)
             local spB, okB = w2s(partB.Position)
             if okA and okB then
@@ -533,7 +517,7 @@ local function skelDraw(key, char, col)
 end
 
 -- ══════════════════════════════════════════════════════════
--- ESP v26 (исправлен NPC)
+-- ESP v26.3
 -- ══════════════════════════════════════════════════════════
 local ESPData = {}
 local NPCCache = {}
@@ -541,11 +525,11 @@ local NPCCache = {}
 local function espClear(key)
     local d = ESPData[key]; if not d then return end
     if type(d.box) == "table" then
-    for _, l in ipairs(d.box) do kill(l) end
-else
-    kill(d.box)
-end
-kill(d.name); kill(d.dist)
+        for _, l in ipairs(d.box) do kill(l) end
+    else
+        kill(d.box)
+    end
+    kill(d.name); kill(d.dist)
     kill(d.hpBg); kill(d.hpFill); kill(d.line)
     ESPData[key] = nil
     skelClear(key)
@@ -554,11 +538,11 @@ end
 local function espHide(key)
     local d = ESPData[key]; if not d then return end
     if type(d.box) == "table" then
-    for _, l in ipairs(d.box) do hide(l) end
-else
-    hide(d.box)
-end
-hide(d.name); hide(d.dist)
+        for _, l in ipairs(d.box) do hide(l) end
+    else
+        hide(d.box)
+    end
+    hide(d.name); hide(d.dist)
     hide(d.hpBg); hide(d.hpFill); hide(d.line)
     skelHide(key)
 end
@@ -593,21 +577,22 @@ local function espDraw(key, char, hum, dist, color, displayName)
         }
     end
     local d = ESPData[key]
+    if not d.box or #d.box < 4 then return end
 
     local name = displayName or tostring(char.Name or "?")
     name = name:sub(1, 24)
 
     if CFG.ShowBoxes and type(d.box) == "table" and #d.box == 4 then
-    local x, y, w, h = box.x-1, box.y-1, box.w+2, box.h+2
-    setLine(d.box[1], Vector2.new(x, y),     Vector2.new(x+w, y),     color, 0) -- top
-    setLine(d.box[2], Vector2.new(x, y+h),   Vector2.new(x+w, y+h),   color, 0) -- bottom
-    setLine(d.box[3], Vector2.new(x, y),     Vector2.new(x, y+h),     color, 0) -- left
-    setLine(d.box[4], Vector2.new(x+w, y),   Vector2.new(x+w, y+h),   color, 0) -- right
-elseif type(d.box) == "table" then
-    for _, l in ipairs(d.box) do hide(l) end
-else
-    hide(d.box)
-end
+        local x, y, w, h = box.x-1, box.y-1, box.w+2, box.h+2
+        setLine(d.box[1], Vector2.new(x, y),     Vector2.new(x+w, y),     color, 0)
+        setLine(d.box[2], Vector2.new(x, y+h),   Vector2.new(x+w, y+h),   color, 0)
+        setLine(d.box[3], Vector2.new(x, y),     Vector2.new(x, y+h),     color, 0)
+        setLine(d.box[4], Vector2.new(x+w, y),   Vector2.new(x+w, y+h),   color, 0)
+    elseif type(d.box) == "table" then
+        for _, l in ipairs(d.box) do hide(l) end
+    else
+        hide(d.box)
+    end
 
     if CFG.ShowName then
         setT(d.name, name, color, Vector2.new(box.cx, box.y - 16), CFG.TextSize, 0)
@@ -668,7 +653,6 @@ local function espRender()
 
     if CFG.ShowNPCs and NPCCache then
         for m, data in pairs(NPCCache) do
-            -- v26: полная проверка валидности перед рендером
             if not m or not m.Parent
                 or not data.hum or not data.hum.Parent
                 or not data.hrp or not data.hrp.Parent then
@@ -681,7 +665,6 @@ local function espRender()
                 NPCCache[m] = nil
                 continue
             end
-            -- обновляем дистанцию
             data.dist = distM(data.hrp.Position)
             if data.dist <= CFG.MaxDistNPC then
                 seen[m] = true
@@ -736,14 +719,13 @@ local function getWeapon(player)
 end
 
 -- ══════════════════════════════════════════════════════════
--- v26: NPC cache (расширенный поиск)
+-- NPC cache (расширенный поиск)
 -- ══════════════════════════════════════════════════════════
 local NPC_ROOTS = {
     "Bots","NPCs","Entities","Enemies","Mobs",
     "Characters","AI","Bandits","Guards","Zombies","Raiders",
 }
 
--- v26: дополнительные ключевые слова для имён NPC-моделей
 local NPC_NAME_HINTS = {
     "bot","npc","bandit","guard","zombie","raider","mob","enemy",
     "ai","soldier","stalker","scav","entity",
@@ -771,7 +753,6 @@ local function getNPCDisplayName(m)
     if dn and type(dn)=="string" and dn~="" then return dn end
     local an = m:GetAttribute("Name")
     if an and type(an)=="string" and an~="" then return an end
-    -- v26: попробовать найти TextLabel внутри (для некоторых NPC)
     local lbl = m:FindFirstChildWhichIsA("BillboardGui", true)
     if lbl then
         local tl = lbl:FindFirstChildWhichIsA("TextLabel")
@@ -793,7 +774,6 @@ local function updateNPCCache()
         if playerChars[m] then return end
         local hum = m:FindFirstChildOfClass("Humanoid")
         local hrp = m:FindFirstChild("HumanoidRootPart")
-        -- v26: если нет HRP — ищем любой BasePart как якорь
         if not hrp then
             hrp = m:FindFirstChildWhichIsA("BasePart", true)
         end
@@ -807,7 +787,6 @@ local function updateNPCCache()
         end
     end
 
-    -- Приоритет 1: AiZones (основное место для Project Delta)
     local az = Workspace:FindFirstChild("AiZones")
     if az then
         for _, zone in ipairs(az:GetChildren()) do
@@ -820,7 +799,6 @@ local function updateNPCCache()
         end
     end
 
-    -- Приоритет 2: Известные корневые папки
     for _, rootName in ipairs(NPC_ROOTS) do
         local root = Workspace:FindFirstChild(rootName)
         if root then
@@ -833,11 +811,8 @@ local function updateNPCCache()
         end
     end
 
-    -- Приоритет 3 (v26): Прямой скан Workspace для незнакомых папок
-    -- Ищем модели с Humanoid которые не являются игроками
     for _, obj in ipairs(Workspace:GetChildren()) do
         if obj:IsA("Folder") or obj:IsA("Model") then
-            -- пропускаем уже известные корни
             local nm = obj.Name
             local skip = false
             for _, rn in ipairs(NPC_ROOTS) do
@@ -1450,7 +1425,6 @@ local fovObj       = nil
 local prevTargetHP = nil
 local lastRetarget = 0
 
--- v26: FOV объект пересоздаётся только при смене AimOn/ShowFOVCircle
 local function updateFOV()
     if not (CFG.ShowFOVCircle and CFG.AimOn) then
         if fovObj then pcall(function() fovObj:Destroy() end); fovObj=nil end
@@ -1465,7 +1439,6 @@ local function updateFOV()
     fovObj.Position=Vector2.new(vp.X*.5,vp.Y*.5); fovObj.Radius=CFG.AimFOV
 end
 
--- v26: поиск части тела с deep fallback
 local function getAimPart(char)
     local target = char:FindFirstChild(CFG.AimPart)
         or char:FindFirstChild("Head")
@@ -1473,11 +1446,9 @@ local function getAimPart(char)
         or char:FindFirstChild("Torso")
         or char:FindFirstChild("HumanoidRootPart")
     if target then return target end
-    -- last resort: первый BasePart
     return char:FindFirstChildWhichIsA("BasePart", true)
 end
 
--- v26: velocity с двойным fallback
 local function getPartVelocity(part)
     local ok, vel = pcall(function() return part.AssemblyLinearVelocity end)
     if ok and vel then return vel end
@@ -1492,7 +1463,6 @@ local function getPredictedPos(part)
     return part.Position + vel * CFG.AimPredictMult
 end
 
--- v26: валидация цели (живая, есть родитель, HP выше минимума)
 local function isTargetValid(part)
     if not part or not part.Parent then return false end
     local char = part.Parent
@@ -1504,7 +1474,6 @@ local function isTargetValid(part)
     return true
 end
 
--- v26: findTarget — ближайший к центру экрана с учётом HP фильтра
 local function findTarget()
     if not Cam then return nil end
     local sc = getScreenCenter()
@@ -1540,10 +1509,8 @@ local function findTarget()
     return best
 end
 
--- v26: безопасная запись Camera.CFrame
 local function safeCamWrite(newCF)
     if not Cam then return end
-    -- guard: не пишем если камера заблокирована cutscene'ом
     if Cam.CameraType ~= Enum.CameraType.Custom
         and Cam.CameraType ~= Enum.CameraType.Scriptable then
         return
@@ -1551,7 +1518,6 @@ local function safeCamWrite(newCF)
     pcall(function() Cam.CFrame = newCF end)
 end
 
--- v26: основная логика аимбота
 local function updateAim()
     updateFOV()
     if not CFG.AimOn or not Cam then
@@ -1560,17 +1526,14 @@ local function updateAim()
 
     local now = tick()
 
-    -- Определяем нажатие: ПКМ для мобильных устройств или TouchMode
     local pressed
     if CFG.AimTouchMode then
-        -- Автоаим: всегда активен если AimOn
         pressed = true
     else
         pressed = UIS:IsMouseButtonPressed(Enum.UserInputType.MouseButton2)
     end
 
     if pressed then
-        -- v26: повторный поиск цели с частотой AimRecheckHz
         if not aimTarget or not isTargetValid(aimTarget)
             or (now - lastRetarget) >= CFG.AimRecheckHz then
             aimTarget = findTarget()
@@ -1580,7 +1543,6 @@ local function updateAim()
         end
 
         if aimTarget and isTargetValid(aimTarget) then
-            -- v26: hitmarker через delta HP
             local hum = aimTarget.Parent:FindFirstChildOfClass("Humanoid")
             if hum then
                 local hp = hum.Health
@@ -1596,12 +1558,9 @@ local function updateAim()
             local dir       = (targetPos - camPos).Unit
 
             if CFG.AimSilent then
-                -- Silent aim: мгновенный snap (для мобильных наиболее эффективен)
                 local newCF = CFrame.lookAt(camPos, camPos + dir)
                 safeCamWrite(newCF)
             else
-                -- Плавный аим: lerp factor зависит от AimSpeed и AimSmoothing
-                -- v26: формула пересчитана — AimSmoothing 1=быстро, 20=медленно
                 local lerpFactor = math.clamp(
                     CFG.AimSpeed / math.max(CFG.AimSmoothing * 0.05, 0.001),
                     0.01, 1.0
@@ -1617,7 +1576,6 @@ local function updateAim()
             aimLockUntil = now + CFG.AimLockDuration
         end
     else
-        -- Кнопка отпущена — удерживаем lock до истечения
         if now > aimLockUntil then
             aimTarget = nil; prevTargetHP = nil
         end
@@ -1712,8 +1670,8 @@ do
 end
 
 local Win = RF:CreateWindow({
-    Name="OLLIE HUB  v26.2", LoadingTitle="OLLIE HUB",
-    LoadingSubtitle="ESP+ v26.2  Android/Delta", Theme="Default",
+    Name="OLLIE HUB  v26.3", LoadingTitle="OLLIE HUB",
+    LoadingSubtitle="ESP+ v26.3  Android/Delta", Theme="Default",
     ToggleUIKeybind="K", ConfigurationSaving={Enabled=false},
     Discord={Enabled=false}, KeySystem=false,
 })
@@ -1722,9 +1680,9 @@ local Win = RF:CreateWindow({
 local T1 = Win:CreateTab("ESP","eye")
 
 T1:CreateSection("Игроки / NPC")
-T1:CreateToggle({Name="Игроки (красный)", CurrentValue=CFG.ShowPlayers, Flag="ShowPlayers",
+T1:CreateToggle({Name="Игроки", CurrentValue=CFG.ShowPlayers, Flag="ShowPlayers",
     Callback=function(v) CFG.ShowPlayers=v end})
-T1:CreateToggle({Name="NPC (зелёный)",    CurrentValue=CFG.ShowNPCs,    Flag="ShowNPCs",
+T1:CreateToggle({Name="NPC",    CurrentValue=CFG.ShowNPCs,    Flag="ShowNPCs",
     Callback=function(v) CFG.ShowNPCs=v end})
 T1:CreateToggle({Name="Боксы",            CurrentValue=CFG.ShowBoxes,   Flag="ShowBoxes",
     Callback=function(v) CFG.ShowBoxes=v end})
@@ -1734,7 +1692,7 @@ T1:CreateToggle({Name="Дистанция",        CurrentValue=CFG.ShowDistance
     Callback=function(v) CFG.ShowDistance=v end})
 T1:CreateToggle({Name="HP бар",           CurrentValue=CFG.ShowHP,       Flag="ShowHP",
     Callback=function(v) CFG.ShowHP=v end})
-T1:CreateToggle({Name="Линии (красные)",  CurrentValue=CFG.ShowLines,    Flag="ShowLines",
+T1:CreateToggle({Name="Линии",            CurrentValue=CFG.ShowLines,    Flag="ShowLines",
     Callback=function(v) CFG.ShowLines=v end})
 T1:CreateToggle({Name="Скелет ESP",       CurrentValue=CFG.ShowSkeleton, Flag="ShowSkeleton",
     Callback=function(v) CFG.ShowSkeleton=v
@@ -1894,9 +1852,8 @@ T5:CreateDropdown({Name="Игрок", Options=invPlayerOptions, CurrentOption={"
     Flag="InvPlayer", Callback=function(v) selectedInvPlayer=Players:FindFirstChild(v[1]) end})
 T5:CreateButton({Name="Показать инвентарь", Callback=function() showInventory(selectedInvPlayer) end})
 
-T5:CreateSection("Инфо v26.0")
-T5:CreateLabel("OLLIE HUB v26.2 — Android/Delta build")
-T5:CreateLabel("Игроки — красный / NPC — зелёный")
+T5:CreateSection("Инфо v26.3")
+T5:CreateLabel("OLLIE HUB v26.3 — Android/Delta build")
 T5:CreateLabel("NPC: AiZones + корни + авто-скан Workspace")
 T5:CreateLabel("Скелет ESP: авто R6/R15, deep find")
 T5:CreateLabel("Аим: ПКМ / TouchMode / Silent mode")
