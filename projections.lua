@@ -1,16 +1,9 @@
 -- ╔══════════════════════════════════════════════════════════════════╗
--- ║        OLLIE HUB v25.7-clean  ·  Project Delta (Android)        ║
--- ║        ESP: box, line, hp, distance, name, skeleton             ║
--- ║        Игроки — КРАСНЫЙ, NPC/Боты — ЗЕЛЁНЫЙ                    ║
--- ║        Line — обычный КРАСНЫЙ RGB(255,0,0)                      ║
--- ║  v25.7-clean ИЗМЕНЕНИЯ:                                         ║
--- ║   • Убран BPCache / getBpList / clearBpCache (мёртвый груз)     ║
--- ║   • Убран espBoxAt из v25.7 (не используется espBoxV1)          ║
--- ║   • Убраны pcall(clearBpCache) из espClear и StopHub            ║
--- ║   • espBoxV1: scale = focalLength/dist (правильная проекция)    ║
--- ║   • espBoxV1: clamp убран — бокс стабилен на любой дистанции   ║
--- ║   • nameBg: фон и имя позиционируются строго от box.top         ║
+-- ║        OLLIE HUB v26.0 · Project Delta (Android)                ║
+-- ║        Full Merge: ESP + Loot + Radar + Aimbot + Visuals        ║
 -- ╚══════════════════════════════════════════════════════════════════╝
+
+if not game:IsLoaded() then repeat task.wait() until game:IsLoaded() end
 
 local Players    = game:GetService("Players")
 local Workspace  = game:GetService("Workspace")
@@ -20,164 +13,130 @@ local UIS        = game:GetService("UserInputService")
 local RS         = game:GetService("ReplicatedStorage")
 local LP         = Players.LocalPlayer
 
-print("[OLLIE HUB v25.7-clean] Android/Delta build loaded")
-
 local D = Drawing
 if not D then warn("[OLLIE] Drawing API недоступен"); return end
 
-local FONT = Drawing.Fonts
-    and (Drawing.Fonts.Plex or Drawing.Fonts.Monospace or Drawing.Fonts.UI)
-    or 2
-
-local CIRCLE_OK = pcall(function()
-    local c = D.new("Circle"); c.Filled = true; c:Destroy()
-end)
+local FONT = Drawing.Fonts and (Drawing.Fonts.Plex or Drawing.Fonts.Monospace or Drawing.Fonts.UI) or 2
+local CIRCLE_OK = pcall(function() local c = D.new("Circle"); c.Filled = true; c:Destroy() end)
 
 -- ══════════════════════════════════════════════════════════
--- Категории контейнеров (для лута)
--- ══════════════════════════════════════════════════════════
-local MILITARY_KEYS = {
-    "Military","Weapon","Ammo","Gun","Rifle","Pistol","Army","Soldier","Tactical","Crate",
-    "ABPOPA","Grenade","Satchel","Toolbox","KGB","Modification","Bench","Station",
-    "Shipping","Safe","Filing","Cabinet","Locker","Arsenal","Armory","Box",
-}
-local MEDICAL_KEYS  = {
-    "Med","Food","Water","Eat","Heal","Health","Pharmacy","Aid","Drink","Kitchen","Grocery",
-    "Fridge","Bag","Sports","Medkit","Drug","Consumable",
-}
-
-local function containerCategory(name)
-    if not name then return "other" end
-    local lo = name:lower()
-    if lo:find("hidden") or lo:find("cache") then return "hidden" end
-    for _, k in ipairs(MEDICAL_KEYS) do
-        if lo:find(k:lower()) then return "medical" end
-    end
-    for _, k in ipairs(MILITARY_KEYS) do
-        if lo:find(k:lower()) then return "military" end
-    end
-    return "other"
-end
-
-local CAT_COLOR = {
-    military = Color3.fromRGB(255, 220,  40),
-    medical  = Color3.fromRGB( 60, 220,  80),
-    hidden   = Color3.fromRGB(255,  50,  50),
-    other    = Color3.fromRGB(160, 160, 160),
-}
-
--- ══════════════════════════════════════════════════════════
--- Config
+-- GLOBAL CONFIG
 -- ══════════════════════════════════════════════════════════
 local CFG = {
-    MaxDistPlayer   = 800,
-    MaxDistNPC      = 800,
-    ShowPlayers     = true,
-    ShowNPCs        = true,
-    ShowBoxes       = true,
-    ShowHP          = true,
-    ShowName        = true,
-    ShowDistance    = true,
-    ShowLines       = true,
-    ShowSkeleton    = false,
+    -- ESP
+    ESP_Enabled = false,
+    ShowPlayers = true,
+    ShowNPCs = true,
+    ShowBox = true,
+    ShowLine = true,
+    ShowName = true,
+    ShowDistance = true,
+    ShowHealth = true,
+    MaxDistance = 5000,
+    BoxScaling = true,
+    BaseBoxWidth = 40,
+    BaseBoxHeight = 70,
+    NameBackground = true,
+    NameBgColor = Color3.fromRGB(0, 0, 0),
+    NameBgTransparency = 0.5,
+    NameBgPadding = 3,
+    PlayerColor = Color3.fromRGB(0, 255, 127),
+    PlayerRGB = false,
+    PlayerRGBSpeed = 1,
+    NPCColor = Color3.fromRGB(255, 165, 0),
+    NPCRGB = false,
+    NPCRGBSpeed = 1,
 
-    ColPlayer       = Color3.fromRGB(255,  60,  60),
-    ColNPC          = Color3.fromRGB( 60, 255,  60),
-    ColDistText     = Color3.fromRGB(220, 220, 220),
-    ColLine         = Color3.fromRGB(255,   0,   0),
-    ColSkeleton     = Color3.fromRGB(255, 180,  60),
+    -- Loot
+    LootMaxDist = 300,
+    MaxLootVisible = 40,
+    LootFadeStart = 0.50,
+    LootTextNear = 13,
+    LootTextFar = 9,
+    LootDotRadius = 5,
+    MinValue = 0,
+    ShowContainers = true,
+    ShowCorpses = true,
+    ShowDrops = true,
+    ShowExits = true,
+    ShowQuests = true,
+    ShowMilitary = true,
+    ShowMedical = true,
+    ShowHidden = true,
+    ShowOther = true,
+    RemoveWhenOpened = true,
+    ShowLootLines = false,
+    ColCorpse = Color3.fromRGB(255, 70, 70),
+    ColDrop = Color3.fromRGB(80, 220, 255),
+    ColExit = Color3.fromRGB(60, 255, 120),
+    ColQuest = Color3.fromRGB(190, 100, 255),
 
-    BoxThick        = 2,
-    HPBarW          = 4,
-    TextSize        = 13,
+    -- Radar
+    RadarOn = true,
+    RadarSize = 160,
+    RadarRange = 350,
+    RadarPos = "TopRight",
+    ColRadar = Color3.fromRGB(0, 220, 170),
 
-    LootMaxDist     = 300,
-    MaxLootVisible  = 40,
-    LootFadeStart   = 0.50,
-    LootTextNear    = 13,
-    LootTextFar     = 9,
-    LootDotRadius   = 5,
-    MinValue        = 0,
-    ShowContainers  = true,
-    ShowCorpses     = true,
-    ShowDrops       = true,
-    ShowExits       = true,
-    ShowQuests      = true,
-    ShowMilitary    = true,
-    ShowMedical     = true,
-    ShowHidden      = true,
-    ShowOther       = true,
-    RemoveWhenOpened= true,
-    ShowLootLines   = false,
+    -- Aimbot
+    AimOn = false,
+    AimFOV = 120,
+    AimSpeed = 0.14,
+    AimSmoothing = 6,
+    AimPlayers = true,
+    AimNPCs = false,
+    AimPart = "Head",
+    AimPrediction = true,
+    AimPredictMult = 0.08,
+    AimLockDuration = 0.5,
+    ShowFOVCircle = true,
+    ColFOV = Color3.fromRGB(255, 255, 255),
 
-    ColCorpse       = Color3.fromRGB(255,  70,  70),
-    ColDrop         = Color3.fromRGB( 80, 220, 255),
-    ColExit         = Color3.fromRGB( 60, 255, 120),
-    ColQuest        = Color3.fromRGB(190, 100, 255),
+    -- Hitmarker
+    ShowHitmarker = true,
+    HitmarkerSize = 10,
+    HitmarkerTime = 0.25,
+    ShowHitsound = true,
+    HitsoundVol = 0.6,
+    ColHitmarker = Color3.fromRGB(255, 60, 60),
 
-    ShowHitmarker    = true,
-    HitmarkerSize    = 10,
-    HitmarkerTime    = 0.25,
-    ShowHitsound     = true,
-    HitsoundVol      = 0.6,
-    ColHitmarker     = Color3.fromRGB(255,  60,  60),
-
-    NoGrass          = false,
-    NightMode        = false,
-    Fullbright       = false,
-    NoFog            = false,
-
-    RadarOn          = true,
-    RadarSize        = 160,
-    RadarRange       = 350,
-    RadarPos         = "TopRight",
-    ColRadar         = Color3.fromRGB(  0, 220, 170),
-
-    AimOn            = false,
-    AimFOV           = 120,
-    AimSpeed         = 0.14,
-    AimSmoothing     = 6,
-    AimPlayers       = true,
-    AimNPCs          = false,
-    AimPart          = "Head",
-    AimPrediction    = true,
-    AimPredictMult   = 0.08,
-    AimLockDuration  = 0.5,
-    ShowFOVCircle    = true,
-    ColFOV           = Color3.fromRGB(255, 255, 255),
+    -- Visuals
+    NoGrass = false,
+    NightMode = false,
+    Fullbright = false,
+    NoFog = false,
 }
 
--- ── Price / Weapon maps ────────────────────────────────────
-local PriceMap  = {}
-local WeaponSet = {}
+-- ══════════════════════════════════════════════════════════
+-- NPC DATABASE
+-- ══════════════════════════════════════════════════════════
+local FRIENDLY_NPC = {
+    ["Anna"] = true, ["Robert"] = true, ["Designer"] = true, ["George"] = true,
+    ["Tarmo"] = true, ["Seryozha"] = true, ["Sophia"] = true, ["Nurse"] = true,
+    ["Blaze"] = true, ["Mihkel"] = true, ["Jake"] = true, ["Broker"] = true,
+    ["Boss"] = true, ["UNO Peacekeeper"] = true, ["UNO Peacekeepers"] = true,
+    ["Peacekeeper"] = true, ["Peacekeepers"] = true,
+}
+local HOSTILE_NPC = {
+    ["Whisper"] = true, ["Dozer"] = true, ["Anton"] = true, ["Death"] = true,
+    ["DEATH"] = true, ["MI-24V"] = true, ["Scav King"] = true, ["BTR-80"] = true,
+    ["Griff"] = true, ["Highway Rat"] = true, ["Highway Bandit"] = true,
+    ["Wasteland Rat"] = true, ["Wasteland Bandit"] = true, ["Sniper Bandit"] = true,
+    ["Marksman Bandit"] = true, ["Anton Guard"] = true,
+    ["Occupant Survey Team Member"] = true, ["Occupant Survey Team"] = true,
+    ["Occupant Soldier"] = true, ["Occupant Sniper"] = true,
+    ["UNO Soldier"] = true, ["Scav"] = true, ["Scavs"] = true,
+}
 
-local function buildPriceMap()
-    PriceMap = {}
-    local list = RS:FindFirstChild("ItemsList")
-    if not list then return end
-    for _, item in ipairs(list:GetChildren()) do
-        local props = item:FindFirstChild("ItemProperties")
-        if props then
-            local p = props:GetAttribute("Price")
-            if p then PriceMap[item.Name] = p end
-        end
-    end
+-- ══════════════════════════════════════════════════════════
+-- UTILS
+-- ══════════════════════════════════════════════════════════
+local function safe(fn, ...)
+    local ok, err = pcall(fn, ...)
+    if not ok then warn("[OLLIE] " .. tostring(err)) end
+    return ok
 end
 
-local function buildWeaponSet()
-    WeaponSet = {}
-    local rw = RS:FindFirstChild("RangedWeapons")
-    if rw then
-        for _, w in ipairs(rw:GetChildren()) do WeaponSet[w.Name] = true end
-    end
-end
-
-local function price(n)
-    if not n or n == "" then return 0 end
-    return PriceMap[n] or 0
-end
-
--- ── Camera ────────────────────────────────────────────────
 local Cam
 local function refreshCam() Cam = Workspace.CurrentCamera end
 
@@ -188,23 +147,15 @@ local function w2s(world)
     return Vector2.new(sp.X, sp.Y), true
 end
 
--- ── Helpers ───────────────────────────────────────────────
-local function distStu(pos)
-    local hrp = LP.Character and LP.Character:FindFirstChild("HumanoidRootPart")
-    if not hrp then return 99999 end
-    return math.round((hrp.Position - pos).Magnitude)
-end
-local distM = distStu
-
-local function getHRP()
-    local c = LP.Character
-    return c and c:FindFirstChild("HumanoidRootPart")
-end
-
-local function getScreenBottom()
-    if not Cam then return Vector2.new() end
-    local vp = Cam.ViewportSize
-    return Vector2.new(vp.X * 0.5, vp.Y - 4)
+local function getHealthColor(ratio)
+    ratio = math.clamp(ratio, 0, 1)
+    if ratio > 0.5 then
+        local t = (ratio - 0.5) * 2
+        return Color3.new(1 - t, 1, 0)
+    else
+        local t = ratio * 2
+        return Color3.new(1, t, 0)
+    end
 end
 
 local function getPos(o)
@@ -219,538 +170,267 @@ local function getPos(o)
     end
 end
 
-local function safeStr(v) if v == nil then return "" end return tostring(v) end
-
-local function cleanName(displayAttr, fallback)
-    local s = displayAttr and tostring(displayAttr) or ""
+local function cleanName(attr, fallback)
+    local s = attr and tostring(attr) or ""
     if s == "" or s == "?" or s:match("^%s*$") then s = fallback or "Unknown" end
     if #s > 20 and s:match("^%d+$") then s = fallback or "Unknown" end
     return s
 end
 
-local function smoothStep(t)
-    t = math.clamp(t, 0, 1)
-    return t * t * (3 - 2 * t)
+local function distStu(pos)
+    local hrp = LP.Character and LP.Character:FindFirstChild("HumanoidRootPart")
+    if not hrp then return 99999 end
+    return math.round((hrp.Position - pos).Magnitude)
+end
+local distM = distStu
+
+local function getHRP()
+    local c = LP.Character
+    return c and c:FindFirstChild("HumanoidRootPart")
 end
 
 -- ══════════════════════════════════════════════════════════
--- Drawing helpers
+-- AI ZONES & NPC CHECK
 -- ══════════════════════════════════════════════════════════
-local function mkText(txt, col, pos, sz, trans)
-    local d = D.new("Text")
-    d.Text=safeStr(txt); d.Color=col; d.Size=sz or CFG.TextSize
-    d.Center=true; d.Outline=true; d.OutlineColor=Color3.new(0,0,0)
-    d.Position=pos; d.Font=FONT; d.Transparency=trans or 0; d.Visible=true
-    return {obj=d}
-end
-
-local function mkSquare(col, filled, thick, trans)
-    local s=D.new("Square"); s.Color=col; s.Filled=filled or false
-    s.Visible=true; s.Thickness=thick or 1; s.Transparency=trans or 0
-    return {obj=s}
-end
-
-local function mkLine(col, thick, trans)
-    local l=D.new("Line"); l.Color=col; l.Thickness=thick or 1
-    l.Transparency=trans or 0; l.Visible=true; return {obj=l}
-end
-
-local function mkCircle(col, radius, filled, trans)
-    if not CIRCLE_OK then
-        local s = D.new("Square"); s.Color=col; s.Filled=true
-        s.Transparency=trans or 0.85; s.Visible=true
-        return {obj=s, isSq=true}
-    end
-    local c = D.new("Circle")
-    c.Color=col; c.Filled=filled ~= false; c.NumSides=16
-    c.Radius=radius or 5; c.Transparency=trans or 0.85; c.Visible=true
-    return {obj=c, isSq=false}
-end
-
-local function setCircle(e, pos, col, radius, trans)
-    if not e or not e.obj then return end
-    e.obj.Color=col; e.obj.Transparency=trans or 0.85; e.obj.Visible=true
-    if e.isSq then
-        local r = radius or 5
-        e.obj.Position=Vector2.new(pos.X-r, pos.Y-r); e.obj.Size=Vector2.new(r*2,r*2)
-    else
-        e.obj.Position=pos; e.obj.Radius=radius or 5
-    end
-end
-
-local function hide(e)  if e and e.obj then e.obj.Visible=false end end
-local function kill(e)  if e and e.obj then pcall(function() e.obj:Destroy() end) end end
-
-local function setT(e, txt, col, pos, sz, trans)
-    if not e or not e.obj then return end
-    e.obj.Text=safeStr(txt); e.obj.Color=col; e.obj.Position=pos
-    if sz    then e.obj.Size=sz         end
-    if trans then e.obj.Transparency=trans end
-    e.obj.Visible=true
-end
-
-local function setBox(e, x, y, w, h, col, trans)
-    if not e or not e.obj then return end
-    e.obj.Position=Vector2.new(x,y); e.obj.Size=Vector2.new(w,h); e.obj.Color=col
-    if trans then e.obj.Transparency=trans end; e.obj.Visible=true
-end
-
-local function setLine(e, fr, to, col, trans)
-    if not e or not e.obj then return end
-    e.obj.From=fr; e.obj.To=to; e.obj.Color=col
-    if trans then e.obj.Transparency=trans end; e.obj.Visible=true
-end
-
--- ══════════════════════════════════════════════════════════
--- v25.7-clean: espBoxV1
--- Правильная проекция: focalLength = vpH / (2*tan(fov/2))
--- scale = focalLength / dist  — стабилен на любой дистанции
--- clamp убран: не зажимает бокс в пределах 20-400
--- BPCache не используется и не вызывается
--- ══════════════════════════════════════════════════════════
-local function espBoxV1(char)
-    if not char or not char.Parent then return nil end
-    if not Cam then return nil end
-
-    local hrp = char:FindFirstChild("HumanoidRootPart")
-    if not hrp then return nil end
-
-    local sp = Cam:WorldToViewportPoint(hrp.Position)
-    if sp.Z <= 0 then return nil end
-
-    local vp  = Cam.ViewportSize
-    -- Правильный focalLength через FOV камеры
-    local fov         = math.rad(Cam.FieldOfView)
-    local focalLength = vp.Y / (2 * math.tan(fov * 0.5))
-    local scale       = focalLength / sp.Z   -- px/stud
-
-    -- Стандартные размеры персонажа Roblox в студах:
-    -- высота ~5.8 studs (подошва→макушка), ширина ~3.0 studs
-    -- HRP находится примерно в центре по высоте
-    local halfW = 1.5 * scale   -- 3.0 / 2
-    local halfH = 2.9 * scale   -- 5.8 / 2
-
-    local cx = sp.X
-    local cy = sp.Y
-
-    local x = cx - halfW
-    local y = cy - halfH
-    local w = halfW * 2
-    local h = halfH * 2
-
-    if w < 2 or h < 2 then return nil end
-
-    return { x=x, y=y, w=w, h=h, cx=cx, top=y, bot=y+h }
-end
-
--- ══════════════════════════════════════════════════════════
--- v25.5: Skeleton ESP
--- ══════════════════════════════════════════════════════════
-local SKEL_R15 = {
-    {"Head",          "UpperTorso"},
-    {"UpperTorso",    "LowerTorso"},
-    {"LowerTorso",    "HumanoidRootPart"},
-    {"UpperTorso",    "RightUpperArm"},
-    {"RightUpperArm", "RightLowerArm"},
-    {"RightLowerArm", "RightHand"},
-    {"UpperTorso",    "LeftUpperArm"},
-    {"LeftUpperArm",  "LeftLowerArm"},
-    {"LeftLowerArm",  "LeftHand"},
-    {"LowerTorso",    "RightUpperLeg"},
-    {"RightUpperLeg", "RightLowerLeg"},
-    {"RightLowerLeg", "RightFoot"},
-    {"LowerTorso",    "LeftUpperLeg"},
-    {"LeftUpperLeg",  "LeftLowerLeg"},
-    {"LeftLowerLeg",  "LeftFoot"},
-}
-local SKEL_R6 = {
-    {"Head",   "Torso"},
-    {"Torso",  "Right Arm"},
-    {"Torso",  "Left Arm"},
-    {"Torso",  "Right Leg"},
-    {"Torso",  "Left Leg"},
-}
-
-local SkelLines = {}
-
-local function skelClear(key)
-    local d = SkelLines[key]
-    if not d then return end
-    for _, l in ipairs(d.lines) do kill(l) end
-    SkelLines[key] = nil
-end
-
-local function skelHide(key)
-    local d = SkelLines[key]
-    if not d then return end
-    for _, l in ipairs(d.lines) do hide(l) end
-end
-
-local function getSkelPairs(char)
-    if char:FindFirstChild("UpperTorso") then return SKEL_R15 end
-    return SKEL_R6
-end
-
-local function skelDraw(key, char, col)
-    if not CFG.ShowSkeleton then
-        skelHide(key); return
-    end
-    local pairs_tbl = getSkelPairs(char)
-    local n = #pairs_tbl
-
-    if not SkelLines[key] then
-        local lines = {}
-        for _ = 1, n do
-            lines[#lines+1] = mkLine(col, 1, 0)
-        end
-        SkelLines[key] = {lines=lines, n=n}
-    end
-
-    local d = SkelLines[key]
-    if d.n ~= n then
-        for _, l in ipairs(d.lines) do kill(l) end
-        local lines = {}
-        for _ = 1, n do lines[#lines+1] = mkLine(col, 1, 0) end
-        d.lines = lines; d.n = n
-    end
-
-    for idx, pair in ipairs(pairs_tbl) do
-        local partA = char:FindFirstChild(pair[1])
-        local partB = char:FindFirstChild(pair[2])
-        local line  = d.lines[idx]
-        if partA and partB then
-            local spA, okA = w2s(partA.Position)
-            local spB, okB = w2s(partB.Position)
-            if okA and okB then
-                setLine(line, spA, spB, col, 0)
-            else
-                hide(line)
-            end
-        else
-            hide(line)
-        end
-    end
-end
-
--- ══════════════════════════════════════════════════════════
--- ESP v25.7-clean
--- BPCache полностью убран.
--- espClear: нет pcall(clearBpCache, key)
--- ══════════════════════════════════════════════════════════
-local ESPData = {}
-local NPCCache = {}
-
-local function espClear(key)
-    -- v25.7-clean: clearBpCache убран, только Drawing-объекты
-    local d = ESPData[key]; if not d then return end
-    kill(d.box); kill(d.name); kill(d.nameBg)
-    kill(d.dist); kill(d.hpBg); kill(d.hpFill); kill(d.line)
-    ESPData[key] = nil
-    skelClear(key)
-end
-
-local function espHide(key)
-    local d = ESPData[key]; if not d then return end
-    hide(d.box); hide(d.name); hide(d.nameBg)
-    hide(d.dist); hide(d.hpBg); hide(d.hpFill); hide(d.line)
-    skelHide(key)
-end
-
-local function hpColor(ratio)
-    if ratio > 0.5 then
-        local t = (1 - ratio) * 2
-        return Color3.fromRGB(math.round(t * 255), 255, 0)
-    else
-        local t = ratio * 2
-        return Color3.fromRGB(255, math.round(t * 255), 0)
-    end
-end
-
--- ── nameBg константы ─────────────────────────────────────
-local NAME_PAD_Y  = 3   -- отступ между box.top и нижним краем фона
-local NAME_PAD_X  = 4   -- горизонтальный padding фона
-local NAME_H      = CFG.TextSize + 4  -- высота фона под текст
-
-local function espDraw(key, char, hum, dist, color, displayName)
-    if not char or not char.Parent or not hum or hum.Health <= 0 then
-        espClear(key); return
-    end
-
-    -- v25.7-clean: используем espBoxV1, BPCache не вызываем
-    local box = espBoxV1(char)
-    if not box then espHide(key); return end
-
-    if not ESPData[key] then
-        ESPData[key] = {
-            box    = mkSquare(color, false, CFG.BoxThick, 0),
-            -- nameBg: полупрозрачный фон под текст имени
-            nameBg = mkSquare(Color3.new(0,0,0), true, 1, 0.45),
-            name   = mkText("", color, Vector2.new(), CFG.TextSize, 0),
-            dist   = mkText("", CFG.ColDistText, Vector2.new(), CFG.TextSize, 0),
-            hpBg   = mkSquare(Color3.new(0,0,0), true, 1, 0.5),
-            hpFill = mkSquare(Color3.fromRGB(255,255,0), true, 1, 0),
-            line   = mkLine(CFG.ColLine, 2, 0),
-        }
-    end
-    local d = ESPData[key]
-
-    local name = displayName or tostring(char.Name or "?")
-    name = name:sub(1, 24)
-
-    -- Бокс
-    if CFG.ShowBoxes then
-        setBox(d.box, box.x-1, box.y-1, box.w+2, box.h+2, color, 0)
-    else hide(d.box) end
-
-    -- ── nameBg + name: фиксировано относительно box.top ──
-    -- v25.7-clean: убрана формула (box.y - 16) / bgH/2 — плавала
-    -- Текст центрирован по X = box.cx, Y строго над box.top
-    if CFG.ShowName then
-        local nameH    = NAME_H
-        -- Y нижнего края фона = box.top - NAME_PAD_Y
-        -- Y верхнего края фона = box.top - NAME_PAD_Y - nameH
-        local bgY      = box.top - NAME_PAD_Y - nameH
-        local textY    = bgY + nameH * 0.5 - CFG.TextSize * 0.5
-
-        -- Оцениваем ширину текста (грубо: ~6px на символ для size 13)
-        local charPxW  = CFG.TextSize * 0.55
-        local bgW      = #name * charPxW + NAME_PAD_X * 2
-        local bgX      = box.cx - bgW * 0.5
-
-        setBox(d.nameBg, bgX, bgY, bgW, nameH, Color3.new(0,0,0), 0.45)
-        setT(d.name, name, color, Vector2.new(box.cx, textY), CFG.TextSize, 0)
-    else
-        hide(d.nameBg); hide(d.name)
-    end
-
-    -- Дистанция
-    if CFG.ShowDistance then
-        setT(d.dist, dist.."st", CFG.ColDistText,
-             Vector2.new(box.cx, box.bot + 4), CFG.TextSize, 0)
-    else hide(d.dist) end
-
-    -- HP бар
-    if CFG.ShowHP and hum then
-        local ratio = math.clamp(hum.Health / math.max(hum.MaxHealth, 1), 0, 1)
-        local hpX   = box.x - CFG.HPBarW - 3
-        setBox(d.hpBg, hpX, box.y, CFG.HPBarW, box.h, Color3.new(0,0,0), 0.5)
-        if ratio > 0.01 then
-            local fh = box.h * ratio
-            local fy = box.y + box.h - fh
-            setBox(d.hpFill, hpX, fy, CFG.HPBarW, fh, hpColor(ratio), 0)
-        else
-            hide(d.hpFill)
-        end
-    else
-        hide(d.hpBg); hide(d.hpFill)
-    end
-
-    -- Линия
-    if CFG.ShowLines then
-        local sb = getScreenBottom()
-        setLine(d.line, sb, Vector2.new(box.cx, box.bot), CFG.ColLine, 0)
-    else hide(d.line) end
-
-    skelDraw(key, char, color)
-end
-
-local function espRender()
-    if not Cam then return end
-    local seen = {}
-
-    if CFG.ShowPlayers then
-        for _, p in ipairs(Players:GetPlayers()) do
-            if p == LP then continue end
-            if not p.Parent then espClear(p); continue end
-            local char = p.Character
-            local hum  = char and char:FindFirstChildOfClass("Humanoid")
-            local hrp  = char and char:FindFirstChild("HumanoidRootPart")
-            if hum and hrp and hum.Health > 0 and char.Parent then
-                local d = distM(hrp.Position)
-                if d <= CFG.MaxDistPlayer then
-                    seen[p] = true
-                    local pname = p.DisplayName ~= "" and p.DisplayName or p.Name
-                    espDraw(p, char, hum, d, CFG.ColPlayer, pname)
-                else
-                    espClear(p)
-                end
-            else
-                espClear(p)
-            end
-        end
-    end
-
-    if CFG.ShowNPCs and NPCCache then
-        for m, data in pairs(NPCCache) do
-            if data.hrp and data.hrp.Parent then
-                data.dist = distM(data.hrp.Position)
-            end
-            if not m.Parent or not data.hum or not data.hum.Parent
-                or data.hum.Health <= 0 then
-                espClear(m)
-                NPCCache[m] = nil
-            elseif data.dist <= CFG.MaxDistNPC then
-                seen[m] = true
-                -- v25.7-clean: data.hrp передаётся как char (NPC-модель = m)
-                espDraw(m, m, data.hum, data.dist, CFG.ColNPC, data.displayName)
-            else
-                espClear(m)
-            end
-        end
-    end
-
-    for key in pairs(ESPData) do
-        if not seen[key] then espClear(key) end
-    end
-end
-
--- ══════════════════════════════════════════════════════════
--- Weapon lookup
--- ══════════════════════════════════════════════════════════
-local WCache={}; local W_TTL=1.2
-local wCacheLastClean=0; local W_CLEAN_INT=30
-
-local function cleanWCache()
-    local now=tick()
-    if now-wCacheLastClean<W_CLEAN_INT then return end
-    wCacheLastClean=now
-    local dead={}
-    for name,entry in pairs(WCache) do
-        if now-entry.t>W_TTL*10 then dead[#dead+1]=name end
-    end
-    for _,name in ipairs(dead) do WCache[name]=nil end
-end
-
-local function getWeapon(player)
-    if not player or not player.Parent then return nil end
-    local now=tick(); local c=WCache[player.Name]
-    if c and now-c.t<W_TTL then return c.w end
-    local w=nil
-    local pf=RS:FindFirstChild("Players"); local pp=pf and pf:FindFirstChild(player.Name)
-    if pp then
-        local gv=pp:FindFirstChild("GameplayVariables")
-        local hb=gv and gv:FindFirstChild("Hotbar")
-        if hb then
-            for _,v in pairs(hb:GetAttributes()) do
-                if type(v)=="string" and v~="" then
-                    if WeaponSet[v] then w=v; break end
-                    if not w then w=v end
-                end
-            end
-        end
-    end
-    WCache[player.Name]={w=w,t=now}; return w
-end
-
--- ══════════════════════════════════════════════════════════
--- NPC cache
--- ══════════════════════════════════════════════════════════
-local NPC_ROOTS = {
-    "Bots","NPCs","Entities","Enemies","Mobs",
-    "Characters","AI","Bandits","Guards",
-}
-
-local function buildPlayerCharSet()
-    local set = {}
-    for _, p in ipairs(Players:GetPlayers()) do
-        if p.Character then set[p.Character] = true end
-    end
-    return set
-end
-
-local function getNPCDisplayName(m)
-    local dn = m:GetAttribute("DisplayName")
-    if dn and type(dn)=="string" and dn~="" then return dn end
-    local an = m:GetAttribute("Name")
-    if an and type(an)=="string" and an~="" then return an end
-    local base = m.Name:gsub("_%d+$","")
-    return base ~= "" and base or "Bot"
-end
-
-local function updateNPCCache()
-    table.clear(NPCCache)
-
-    local playerChars = buildPlayerCharSet()
-
-    local function tryAdd(m)
-        if not m or not m:IsA("Model") then return end
-        if NPCCache[m] then return end
-        if m == LP.Character then return end
-        if playerChars[m] then return end
-        local hum = m:FindFirstChildOfClass("Humanoid")
-        local hrp = m:FindFirstChild("HumanoidRootPart")
-        if hum and hrp and hum.Health > 0 then
-            NPCCache[m] = {
-                hrp         = hrp,
-                hum         = hum,
-                dist        = distM(hrp.Position),
-                displayName = getNPCDisplayName(m),
-            }
-        end
-    end
-
+local AIZonesCache = {}
+local function refreshAIZones()
+    AIZonesCache = {}
     local az = Workspace:FindFirstChild("AiZones")
     if az then
         for _, zone in ipairs(az:GetChildren()) do
-            for _, m in ipairs(zone:GetChildren()) do tryAdd(m) end
             if zone:IsA("Folder") or zone:IsA("Model") then
+                AIZonesCache[zone] = true
                 for _, sub in ipairs(zone:GetChildren()) do
-                    for _, m in ipairs(sub:GetChildren()) do tryAdd(m) end
-                end
-            end
-        end
-    end
-
-    for _, rootName in ipairs(NPC_ROOTS) do
-        local root = Workspace:FindFirstChild(rootName)
-        if root then
-            for _, m in ipairs(root:GetChildren()) do tryAdd(m) end
-            for _, child in ipairs(root:GetChildren()) do
-                if child:IsA("Folder") or child:IsA("Model") then
-                    for _, m in ipairs(child:GetChildren()) do tryAdd(m) end
+                    if sub:IsA("Folder") or sub:IsA("Model") then
+                        AIZonesCache[sub] = true
+                    end
                 end
             end
         end
     end
 end
 
--- ══════════════════════════════════════════════════════════
--- Loot cache + watch
--- ══════════════════════════════════════════════════════════
-local LootCache={}
-local LootDraw={}
-local WatchedContainers={}
-local AttrConns={}
-local PromptConns={}
-local lastWatchClean=0
-local WATCH_CLEAN_INT=10
+local function isNPC(character)
+    if not character or not character:FindFirstChildOfClass("Humanoid") then return false end
+    if Players:GetPlayerFromCharacter(character) then return false end
+    local name = character.Name
+    for f in pairs(FRIENDLY_NPC) do if name:find(f) then return false end end
+    for h in pairs(HOSTILE_NPC) do if name:find(h) then return true end end
+    if next(AIZonesCache) ~= nil then
+        for zone in pairs(AIZonesCache) do
+            if typeof(zone) == "Instance" and character:IsDescendantOf(zone) then return true end
+        end
+    end
+    return true
+end
 
-local OpenedContainers = setmetatable({}, {__mode = "k"})
-local PlayerOpened     = setmetatable({}, {__mode = "k"})
+-- ══════════════════════════════════════════════════════════
+-- ESP SYSTEM
+-- ══════════════════════════════════════════════════════════
+local Drawings = {}
+local playerHue, npcHue = 0, 0
+
+local function createESPFor(character, isPlayer)
+    if not character or not character:FindFirstChild("HumanoidRootPart") then return end
+    if isPlayer and Players:GetPlayerFromCharacter(character) == LP then return end
+    if Drawings[character] then return end
+
+    local base = isPlayer and CFG.PlayerColor or CFG.NPCColor
+    local box = D.new("Square"); box.Thickness=1; box.Filled=false; box.Color=base; box.Visible=false
+    local line = D.new("Line"); line.Thickness=1; line.Color=base; line.Visible=false
+    local nameBg = D.new("Square"); nameBg.Thickness=0; nameBg.Filled=true; nameBg.Color=CFG.NameBgColor; nameBg.Transparency=CFG.NameBgTransparency; nameBg.Visible=false
+    local nameText = D.new("Text"); nameText.Size=14; nameText.Center=true; nameText.Outline=true; nameText.Color=base; nameText.Visible=false; nameText.Font=FONT
+    local distText = D.new("Text"); distText.Size=12; distText.Center=true; distText.Outline=true; distText.Color=base; distText.Visible=false; distText.Font=FONT
+    local healthBar = D.new("Square"); healthBar.Thickness=1; healthBar.Filled=true; healthBar.Color=Color3.fromRGB(0,255,0); healthBar.Visible=false
+
+    Drawings[character] = {
+        Box=box, Line=line, NameBg=nameBg, Name=nameText,
+        Distance=distText, Health=healthBar, IsPlayer=isPlayer
+    }
+end
+
+local function removeESPFor(character)
+    local d = Drawings[character]
+    if not d then return end
+    for _,o in pairs(d) do
+        if typeof(o)=="userdata" or typeof(o)=="table" then pcall(function() o:Remove() end) end
+    end
+    Drawings[character] = nil
+end
+
+local function clearAllESP()
+    for c in pairs(Drawings) do removeESPFor(c) end
+end
+
+local function updateESP()
+    if not CFG.ESP_Enabled then return end
+    local myChar = LP.Character
+    local myRoot = myChar and myChar:FindFirstChild("HumanoidRootPart")
+    if not myRoot then return end
+
+    if CFG.PlayerRGB then playerHue = (playerHue + CFG.PlayerRGBSpeed * 0.01) % 1 end
+    if CFG.NPCRGB then npcHue = (npcHue + CFG.NPCRGBSpeed * 0.01) % 1 end
+    local pColor = CFG.PlayerRGB and Color3.fromHSV(playerHue,1,1) or CFG.PlayerColor
+    local nColor = CFG.NPCRGB and Color3.fromHSV(npcHue,1,1) or CFG.NPCColor
+
+    if not Cam then return end
+
+    for char, data in pairs(Drawings) do
+        local root = char:FindFirstChild("HumanoidRootPart")
+        local hum = char:FindFirstChildOfClass("Humanoid")
+        if not root or not hum or hum.Health <= 0 then
+            data.Box.Visible=false; data.Line.Visible=false; data.NameBg.Visible=false
+            data.Name.Visible=false; data.Distance.Visible=false; data.Health.Visible=false
+            continue
+        end
+        local d = distM(root.Position)
+        if d > CFG.MaxDistance then
+            data.Box.Visible=false; data.Line.Visible=false; data.NameBg.Visible=false
+            data.Name.Visible=false; data.Distance.Visible=false; data.Health.Visible=false
+            continue
+        end
+        local sp, on = w2s(root.Position)
+        if not on or not sp then
+            data.Box.Visible=false; data.Line.Visible=false; data.NameBg.Visible=false
+            data.Name.Visible=false; data.Distance.Visible=false; data.Health.Visible=false
+            continue
+        end
+
+        local h = CFG.BaseBoxHeight
+        local w = CFG.BaseBoxWidth
+        if CFG.BoxScaling then
+            -- Калибровка: уменьшен множитель и добавлены жесткие лимиты
+            local scale = 1 / (sp.Z * math.tan(math.rad(Cam.FieldOfView * 0.5)) * 2) * 50
+            h = math.clamp(math.floor(CFG.BaseBoxHeight * scale), 15, 150)
+            w = math.clamp(math.floor(CFG.BaseBoxWidth * scale), 10, 90)
+        end
+        local topY = sp.Y - h * 0.5
+        local cx = sp.X
+        local color = data.IsPlayer and pColor or nColor
+
+        -- Box
+        data.Box.Visible = CFG.ShowBox
+        if data.Box.Visible then
+            data.Box.Size = Vector2.new(w, h)
+            data.Box.Position = Vector2.new(cx - w / 2, topY)
+            data.Box.Color = color
+        end
+
+        -- Line
+        data.Line.Visible = CFG.ShowLine
+        if data.Line.Visible then
+            data.Line.From = Vector2.new(Cam.ViewportSize.X / 2, Cam.ViewportSize.Y)
+            data.Line.To = Vector2.new(cx, topY + h)
+            data.Line.Color = color
+        end
+
+        -- Name & Background (Центрирование)
+        local plr = Players:GetPlayerFromCharacter(char)
+        local displayName = plr and plr.DisplayName or (isNPC(char) and char.Name or "Unknown")
+        
+        data.Name.Text = displayName
+        data.Name.Position = Vector2.new(cx, topY - 15)
+        data.Name.Color = color
+        
+        local tb = data.Name.TextBounds
+        local bgW = tb.X + CFG.NameBgPadding * 2
+        local bgH = tb.Y + CFG.NameBgPadding * 2
+        
+        data.NameBg.Visible = CFG.ShowName and CFG.NameBackground
+        if data.NameBg.Visible then
+            data.NameBg.Size = Vector2.new(bgW, bgH)
+            -- Позиция: cx - половина ширины, Y - половина высоты относительно точки
+            data.NameBg.Position = Vector2.new(cx - (bgW / 2), (topY - 15) - (bgH / 2))
+            data.NameBg.Color = CFG.NameBgColor
+            data.NameBg.Transparency = CFG.NameBgTransparency
+        end
+        data.Name.Visible = CFG.ShowName
+
+        -- Distance
+        data.Distance.Visible = CFG.ShowDistance
+        if data.Distance.Visible then
+            data.Distance.Text = string.format("[%d studs]", math.floor(d))
+            data.Distance.Position = Vector2.new(cx, topY + h + 4)
+            data.Distance.Color = color
+        end
+
+        -- Health
+        data.Health.Visible = CFG.ShowHealth
+        if data.Health.Visible then
+            local ratio = hum.MaxHealth > 0 and hum.Health / hum.MaxHealth or 0
+            data.Health.Size = Vector2.new(3, h * ratio)
+            data.Health.Position = Vector2.new(cx - w / 2 - 5, topY + h * (1 - ratio))
+            data.Health.Color = getHealthColor(ratio)
+        end
+    end
+end
+
+local function refreshTargets()
+    refreshAIZones()
+    if CFG.ShowPlayers then
+        for _,p in pairs(Players:GetPlayers()) do
+            if p ~= LP and p.Character then safe(createESPFor, p.Character, true) end
+        end
+    else
+        for c,d in pairs(Drawings) do if d.IsPlayer then removeESPFor(c) end end
+    end
+    if CFG.ShowNPCs then
+        for _,obj in pairs(Workspace:GetDescendants()) do
+            if obj:IsA("Model") and obj:FindFirstChildOfClass("Humanoid") and isNPC(obj) then
+                safe(createESPFor, obj, false)
+            end
+        end
+    else
+        for c,d in pairs(Drawings) do if not d.IsPlayer then removeESPFor(c) end end
+    end
+end
+
+-- ══════════════════════════════════════════════════════════
+-- LOOT SYSTEM
+-- ══════════════════════════════════════════════════════════
+local MILITARY_KEYS = {"Military","Weapon","Ammo","Gun","Rifle","Pistol","Army","Soldier","Tactical","Crate","ABPOPA","Grenade","Satchel","Toolbox","KGB","Modification","Bench","Station","Shipping","Safe","Filing","Cabinet","Locker","Arsenal","Armory","Box"}
+local MEDICAL_KEYS = {"Med","Food","Water","Eat","Heal","Health","Pharmacy","Aid","Drink","Kitchen","Grocery","Fridge","Bag","Sports","Medkit","Drug","Consumable"}
+
+local function containerCategory(name)
+    if not name then return "other" end
+    local lo = name:lower()
+    if lo:find("hidden") or lo:find("cache") then return "hidden" end
+    for _,k in ipairs(MEDICAL_KEYS) do if lo:find(k:lower()) then return "medical" end end
+    for _,k in ipairs(MILITARY_KEYS) do if lo:find(k:lower()) then return "military" end end
+    return "other"
+end
+
+local CAT_COLOR = { military = Color3.fromRGB(255,220,40), medical = Color3.fromRGB(60,220,80), hidden = Color3.fromRGB(255,50,50), other = Color3.fromRGB(160,160,160) }
+
+local LootCache = {}
+local LootDraw = {}
+local WatchedContainers = {}
+local AttrConns = {}
+local PromptConns = {}
+local lastWatchClean = 0
+local WATCH_CLEAN_INT = 10
+local OpenedContainers = setmetatable({}, {__mode="k"})
+local PlayerOpened = setmetatable({}, {__mode="k"})
 
 local function killLootDraw(obj)
-    local d=LootDraw[obj]
+    local d = LootDraw[obj]
     if not d then return end
-    if d.circle then kill(d.circle) end
-    if d.lbl    then kill(d.lbl)    end
-    if d.line   then kill(d.line)   end
-    LootDraw[obj]=nil
+    if d.circle then pcall(function() d.circle.obj:Destroy() end) end
+    if d.lbl then pcall(function() d.lbl.obj:Destroy() end) end
+    if d.line then pcall(function() d.line.obj:Destroy() end) end
+    LootDraw[obj] = nil
 end
 
 local function killLootDrawDead()
-    local dead={}
     for obj in pairs(LootDraw) do
-        if not LootCache[obj] then dead[#dead+1]=obj end
+        if not LootCache[obj] then killLootDraw(obj) end
     end
-    for _,obj in ipairs(dead) do killLootDraw(obj) end
 end
 
 local function purgeContainer(obj, markOpened)
     if not obj then return end
     if markOpened then OpenedContainers[obj] = true end
-    PlayerOpened[obj] = nil
-    LootCache[obj]    = nil
-    killLootDraw(obj)
+    PlayerOpened[obj] = nil; LootCache[obj] = nil; killLootDraw(obj)
 end
 
 local function hookPrompt(c)
@@ -760,32 +440,18 @@ local function hookPrompt(c)
     if prompt then
         pcall(function()
             if not PromptConns[c] then PromptConns[c] = {} end
-            local conn = prompt.PromptTriggered:Connect(function(_player)
-                PlayerOpened[c] = true
-                purgeContainer(c, true)
-            end)
-            table.insert(PromptConns[c], conn)
-            connected = true
+            table.insert(PromptConns[c], prompt.PromptTriggered:Connect(function() PlayerOpened[c]=true; purgeContainer(c,true) end))
+            table.insert(PromptConns[c], prompt.PromptButtonHoldBegan:Connect(function() PlayerOpened[c]=true; purgeContainer(c,true) end))
         end)
-        pcall(function()
-            local conn = prompt.PromptButtonHoldBegan:Connect(function(_player)
-                PlayerOpened[c] = true
-                purgeContainer(c, true)
-            end)
-            table.insert(PromptConns[c], conn)
-        end)
+        connected = true
     end
     local cd = c:FindFirstChildWhichIsA("ClickDetector", true)
     if cd then
         pcall(function()
             if not PromptConns[c] then PromptConns[c] = {} end
-            local conn = cd.MouseClick:Connect(function(_player)
-                PlayerOpened[c] = true
-                purgeContainer(c, true)
-            end)
-            table.insert(PromptConns[c], conn)
-            connected = true
+            table.insert(PromptConns[c], cd.MouseClick:Connect(function() PlayerOpened[c]=true; purgeContainer(c,true) end))
         end)
+        connected = true
     end
     return connected
 end
@@ -794,31 +460,17 @@ local function hookContainerAttrs(c)
     if WatchedContainers[c] then return end
     WatchedContainers[c] = true
     local hookedAt = tick()
-    pcall(function()
-        local conn = c:GetAttributeChangedSignal("CanSpawnLoot"):Connect(function()
-            if c:GetAttribute("CanSpawnLoot") == false then purgeContainer(c, true) end
-        end)
-        table.insert(AttrConns, conn)
-    end)
-    pcall(function()
-        local conn = c:GetAttributeChangedSignal("IsOpened"):Connect(function()
-            if c:GetAttribute("IsOpened") == true then purgeContainer(c, true) end
-        end)
-        table.insert(AttrConns, conn)
-    end)
+    pcall(function() table.insert(AttrConns, c:GetAttributeChangedSignal("CanSpawnLoot"):Connect(function() if c:GetAttribute("CanSpawnLoot")==false then purgeContainer(c,true) end end)) end)
+    pcall(function() table.insert(AttrConns, c:GetAttributeChangedSignal("IsOpened"):Connect(function() if c:GetAttribute("IsOpened")==true then purgeContainer(c,true) end end)) end)
     local inv = c:FindFirstChild("Inventory")
     if inv then
-        local function onInvChanged()
-            if tick() - hookedAt < 2 then return end
-            purgeContainer(c, true)
-        end
+        local function onInvChanged() if tick() - hookedAt < 2 then return end; purgeContainer(c,true) end
         table.insert(AttrConns, inv.ChildAdded:Connect(onInvChanged))
         table.insert(AttrConns, inv.ChildRemoved:Connect(onInvChanged))
     end
 end
 
 local function watchContainer(c) hookContainerAttrs(c); hookPrompt(c) end
-
 local WatchedCorpses = {}
 local function watchCorpseInv(corpse)
     if WatchedCorpses[corpse] then return end
@@ -832,38 +484,24 @@ local function watchCorpseInv(corpse)
 end
 
 local function cleanWatchedContainers()
-    local now=tick()
-    if now-lastWatchClean<WATCH_CLEAN_INT then return end
-    lastWatchClean=now
-    local dead={}
+    local now = tick()
+    if now - lastWatchClean < WATCH_CLEAN_INT then return end
+    lastWatchClean = now
     for c in pairs(WatchedContainers) do
-        if not c or not c.Parent then dead[#dead+1]=c end
-    end
-    for _,c in ipairs(dead) do
-        WatchedContainers[c]=nil; OpenedContainers[c]=nil; PlayerOpened[c]=nil
-        LootCache[c]=nil; killLootDraw(c)
-        if PromptConns[c] then
-            for _, conn in ipairs(PromptConns[c]) do pcall(function() conn:Disconnect() end) end
-            PromptConns[c]=nil
+        if not c or not c.Parent then
+            WatchedContainers[c]=nil; OpenedContainers[c]=nil; PlayerOpened[c]=nil; LootCache[c]=nil; killLootDraw(c)
+            if PromptConns[c] then for _,conn in ipairs(PromptConns[c]) do pcall(function() conn:Disconnect() end) end; PromptConns[c]=nil end
         end
     end
 end
 
 local CONTAINER_SCAN_ROOTS = {"Containers","Map","World","Level","Props","Loot","Objects","Interactables"}
-
 local function isLootContainer(obj)
     if not obj:IsA("Model") and not obj:IsA("BasePart") then return false end
     if obj:GetAttribute("CanSpawnLoot") ~= nil then return true end
     local lo = obj.Name:lower()
-    local KNOWN = {
-        "military box","military crate","med bag","medical bag","satchel bag","kgb satchel",
-        "sports bag","shipping crate","abpopa box","abpopa crate","grenade crate",
-        "filing cabinet","cash register","fridge","safe","toolbox",
-        "modification station","modification bench","hidden cache",
-    }
-    for _,k in ipairs(KNOWN) do
-        if lo:find(k,1,true) then return true end
-    end
+    local KNOWN = {"military box","military crate","med bag","medical bag","satchel bag","kgb satchel","sports bag","shipping crate","abpopa box","abpopa crate","grenade crate","filing cabinet","cash register","fridge","safe","toolbox","modification station","modification bench","hidden cache"}
+    for _,k in ipairs(KNOWN) do if lo:find(k,1,true) then return true end end
     if obj:FindFirstChild("Inventory") then return true end
     return false
 end
@@ -877,236 +515,152 @@ local function scanContainerFolder(folder, newCache, maxD)
             continue
         end
         pcall(watchContainer, c)
-        if CFG.RemoveWhenOpened then
-            if c:GetAttribute("CanSpawnLoot")==false or c:GetAttribute("IsOpened")==true then
-                OpenedContainers[c]=true; killLootDraw(c); continue
-            end
+        if CFG.RemoveWhenOpened and (c:GetAttribute("CanSpawnLoot")==false or c:GetAttribute("IsOpened")==true) then
+            OpenedContainers[c]=true; killLootDraw(c); continue
         end
-        local pos=getPos(c); if not pos then continue end
-        local d=distM(pos); if d>maxD then continue end
-        local cname=cleanName(c:GetAttribute("DisplayName"), c.Name)
-        local cat=containerCategory(cname)
+        local pos = getPos(c); if not pos then continue end
+        local d = distM(pos); if d > maxD then continue end
+        local cname = cleanName(c:GetAttribute("DisplayName"), c.Name)
+        local cat = containerCategory(cname)
         if cat=="military" and not CFG.ShowMilitary then continue end
-        if cat=="medical"  and not CFG.ShowMedical  then continue end
-        if cat=="hidden"   and not CFG.ShowHidden   then continue end
-        if cat=="other"    and not CFG.ShowOther    then continue end
-        newCache[c]={pos=pos, col=CAT_COLOR[cat], ltype="container", cat=cat, dist=d, distStr=d.."st"}
+        if cat=="medical" and not CFG.ShowMedical then continue end
+        if cat=="hidden" and not CFG.ShowHidden then continue end
+        if cat=="other" and not CFG.ShowOther then continue end
+        newCache[c] = {pos=pos, col=CAT_COLOR[cat], ltype="container", cat=cat, dist=d, distStr=d.."st"}
     end
 end
 
 local function updateLootCache()
-    local newCache={}
-    local maxD=CFG.LootMaxDist
+    local newCache = {}
+    local maxD = CFG.LootMaxDist
     if CFG.ShowContainers then
-        for _,rootName in ipairs(CONTAINER_SCAN_ROOTS) do
-            scanContainerFolder(Workspace:FindFirstChild(rootName), newCache, maxD)
-        end
+        for _,rootName in ipairs(CONTAINER_SCAN_ROOTS) do scanContainerFolder(Workspace:FindFirstChild(rootName), newCache, maxD) end
     end
-    local droots=Workspace:FindFirstChild("DroppedItems")
+    local droots = Workspace:FindFirstChild("DroppedItems")
     if droots then
         for _,dr in ipairs(droots:GetChildren()) do
             if OpenedContainers[dr] then continue end
-            local pos=getPos(dr); if not pos then continue end
-            local dm=distM(pos); if dm>maxD then continue end
-            local name=cleanName(dr:GetAttribute("DisplayName"),dr.Name)
-            local isCorpse=dr:FindFirstChildOfClass("Humanoid")~=nil
-            local inv=dr:FindFirstChild("Inventory")
-            local cnt=inv and #inv:GetChildren() or 0
+            local pos = getPos(dr); if not pos then continue end
+            local dm = distM(pos); if dm > maxD then continue end
+            local name = cleanName(dr:GetAttribute("DisplayName"), dr.Name)
+            local isCorpse = dr:FindFirstChildOfClass("Humanoid") ~= nil
+            local inv = dr:FindFirstChild("Inventory")
+            local cnt = inv and #inv:GetChildren() or 0
             if isCorpse then
                 if not CFG.ShowCorpses then continue end
                 pcall(watchContainer, dr); pcall(watchCorpseInv, dr)
-                if CFG.RemoveWhenOpened and dr:GetAttribute("CanSpawnLoot")==false then
-                    OpenedContainers[dr]=true; killLootDraw(dr); continue
-                end
-                newCache[dr]={pos=pos,col=CFG.ColCorpse,ltype="corpse",dist=dm,distStr=dm.."st",label=name.." "..cnt.."шт"}
+                if CFG.RemoveWhenOpened and dr:GetAttribute("CanSpawnLoot")==false then OpenedContainers[dr]=true; killLootDraw(dr); continue end
+                newCache[dr] = {pos=pos, col=CFG.ColCorpse, ltype="corpse", dist=dm, distStr=dm.."st", label=name.." "..cnt.."шт"}
             else
                 if not CFG.ShowDrops then continue end
-                local v=price(name)
-                if CFG.MinValue>0 and v<CFG.MinValue then continue end
-                newCache[dr]={pos=pos,col=CFG.ColDrop,ltype="drop",dist=dm,distStr=dm.."st",label=name}
+                local v = 0
+                local list = RS:FindFirstChild("ItemsList")
+                if list then
+                    local item = list:FindFirstChild(name)
+                    if item and item:FindFirstChild("ItemProperties") then v = item.ItemProperties:GetAttribute("Price") or 0 end
+                end
+                if CFG.MinValue > 0 and v < CFG.MinValue then continue end
+                newCache[dr] = {pos=pos, col=CFG.ColDrop, ltype="drop", dist=dm, distStr=dm.."st", label=name}
             end
         end
     end
-    local no=Workspace:FindFirstChild("NoCollision")
-    local ex=no and no:FindFirstChild("ExitLocations")
+    local no = Workspace:FindFirstChild("NoCollision")
+    local ex = no and no:FindFirstChild("ExitLocations")
     if ex and CFG.ShowExits then
         for _,e in ipairs(ex:GetChildren()) do
-            local pos=getPos(e); if not pos then continue end
-            local dm=distM(pos); if dm>maxD then continue end
-            newCache[e]={pos=pos,col=CFG.ColExit,ltype="exit",dist=dm,distStr=dm.."st",label="EXIT"}
+            local pos = getPos(e); if not pos then continue end
+            local dm = distM(pos); if dm > maxD then continue end
+            newCache[e] = {pos=pos, col=CFG.ColExit, ltype="exit", dist=dm, distStr=dm.."st", label="EXIT"}
         end
     end
-    local qroot=Workspace:FindFirstChild("QuestItems")
+    local qroot = Workspace:FindFirstChild("QuestItems")
     if qroot and CFG.ShowQuests then
         for _,q in ipairs(qroot:GetChildren()) do
-            if q:GetAttribute("Hidden")==true then continue end
-            local pos=getPos(q); if not pos then continue end
-            local dm=distM(pos); if dm>maxD then continue end
-            local qname=cleanName(q:GetAttribute("DisplayName"),q.Name)
-            newCache[q]={pos=pos,col=CFG.ColQuest,ltype="quest",dist=dm,distStr=dm.."st",label=qname}
+            if q:GetAttribute("Hidden") == true then continue end
+            local pos = getPos(q); if not pos then continue end
+            local dm = distM(pos); if dm > maxD then continue end
+            local qname = cleanName(q:GetAttribute("DisplayName"), q.Name)
+            newCache[q] = {pos=pos, col=CFG.ColQuest, ltype="quest", dist=dm, distStr=dm.."st", label=qname}
         end
     end
-    LootCache=newCache
+    LootCache = newCache
     cleanWatchedContainers()
 end
 
--- ══════════════════════════════════════════════════════════
--- Loot drawing
--- ══════════════════════════════════════════════════════════
-local _sortBuf={}
-local _sortN=0
-
+local _sortBuf, _sortN = {}, 0
 local function lootAlpha(dist, maxDist)
-    local t=math.clamp(dist/math.max(maxDist,1),0,1)
-    local fs=math.clamp(CFG.LootFadeStart,0,0.99)
-    local denom=math.max(1-fs,0.01)
-    local fadeT=math.clamp((t-fs)/denom,0,1)
-    local alpha=1-fadeT*fadeT
-    local sz=math.floor(CFG.LootTextNear+(CFG.LootTextFar-CFG.LootTextNear)*t+0.5)
+    local t = math.clamp(dist / math.max(maxDist, 1), 0, 1)
+    local fs = math.clamp(CFG.LootFadeStart, 0, 0.99)
+    local denom = math.max(1 - fs, 0.01)
+    local fadeT = math.clamp((t - fs) / denom, 0, 1)
+    local alpha = 1 - fadeT * fadeT
+    local sz = math.floor(CFG.LootTextNear + (CFG.LootTextFar - CFG.LootTextNear) * t + 0.5)
     return alpha, sz
 end
 
 local function drawLootLayer()
     if not Cam then return end
     killLootDrawDead()
-    _sortN=0
-    for obj,data in pairs(LootCache) do
-        _sortN=_sortN+1
-        _sortBuf[_sortN]={obj=obj,data=data}
+    _sortN = 0
+    for obj, data in pairs(LootCache) do _sortN = _sortN + 1; _sortBuf[_sortN] = {obj=obj, data=data} end
+    for i = _sortN + 1, #_sortBuf do _sortBuf[i] = nil end
+    if _sortN > 1 then
+        local sl = table.move(_sortBuf, 1, _sortN, 1, {})
+        table.sort(sl, function(a,b) return (a.data.dist or 0) > (b.data.dist or 0) end)
+        table.move(sl, 1, _sortN, 1, _sortBuf)
     end
-    for i=_sortN+1,#_sortBuf do _sortBuf[i]=nil end
-    if _sortN>1 then
-        local sl=table.move(_sortBuf,1,_sortN,1,{})
-        table.sort(sl,function(a,b) return (a.data.dist or 0)>(b.data.dist or 0) end)
-        table.move(sl,1,_sortN,1,_sortBuf)
-    end
-    local maxV=CFG.MaxLootVisible
-    local startIdx=_sortN>maxV and (_sortN-maxV+1) or 1
-    local maxD=CFG.LootMaxDist
-    for idx=1,_sortN do
-        local entry=_sortBuf[idx]; if not entry then continue end
-        local obj=entry.obj; local data=entry.data
-        if idx<startIdx then
-            local dd=LootDraw[obj]
-            if dd then hide(dd.circle); hide(dd.lbl); if dd.line then hide(dd.line) end end
+    local maxV = CFG.MaxLootVisible
+    local startIdx = _sortN > maxV and (_sortN - maxV + 1) or 1
+    local maxD = CFG.LootMaxDist
+    for idx = 1, _sortN do
+        local entry = _sortBuf[idx]; if not entry then continue end
+        local obj, data = entry.obj, entry.data
+        if idx < startIdx then
+            local dd = LootDraw[obj]; if dd then dd.circle.obj.Visible=false; dd.lbl.obj.Visible=false; if dd.line then dd.line.obj.Visible=false end end
             continue
         end
-        local sp,on=w2s(data.pos+Vector3.new(0,1.4,0))
+        local sp, on = w2s(data.pos + Vector3.new(0, 1.4, 0))
         if not on then
-            local dd=LootDraw[obj]
-            if dd then hide(dd.circle); hide(dd.lbl); if dd.line then hide(dd.line) end end
+            local dd = LootDraw[obj]; if dd then dd.circle.obj.Visible=false; dd.lbl.obj.Visible=false; if dd.line then dd.line.obj.Visible=false end end
             continue
         end
-        local dist=data.dist or 0
-        local alpha,textSz=lootAlpha(dist,maxD)
-        local col=data.col
-        local isContainer=data.ltype=="container"
+        local dist = data.dist or 0
+        local alpha, textSz = lootAlpha(dist, maxD)
+        local col = data.col
+        local isContainer = data.ltype == "container"
+        
         if not LootDraw[obj] then
-            local circ=mkCircle(col, CFG.LootDotRadius, not isContainer, 1-alpha*0.15)
-            LootDraw[obj]={ circle=circ, lbl=mkText("",col,sp,textSz,alpha), line=nil }
+            local cobj = CIRCLE_OK and D.new("Circle") or D.new("Square")
+            if CIRCLE_OK then cobj.NumSides=16 else cobj.Size=Vector2.new(CFG.LootDotRadius*2,CFG.LootDotRadius*2) end
+            cobj.Filled=true; cobj.Color=col; cobj.Visible=true
+            local lobj = D.new("Text"); lobj.Text=""; lobj.Center=true; lobj.Outline=true; lobj.OutlineColor=Color3.new(0,0,0); lobj.Font=FONT; lobj.Color=col; lobj.Visible=true
+            LootDraw[obj] = {circle={obj=cobj, isSq=not CIRCLE_OK}, lbl={obj=lobj}, line=nil}
         end
-        local dd=LootDraw[obj]
-        local rad = isContainer and (CFG.LootDotRadius+1) or CFG.LootDotRadius
-        setCircle(dd.circle, sp, col, rad, 1-(alpha*0.1))
+        local dd = LootDraw[obj]
+        local rad = isContainer and (CFG.LootDotRadius + 1) or CFG.LootDotRadius
+        
+        dd.circle.obj.Color = col; dd.circle.obj.Transparency = 1 - (alpha * 0.9); dd.circle.obj.Visible = true
+        if CIRCLE_OK then dd.circle.obj.Position = sp; dd.circle.obj.Radius = rad
+        else dd.circle.obj.Position = Vector2.new(sp.X - rad, sp.Y - rad) end
+        
         local distLabel = data.distStr or (dist.."m")
-        setT(dd.lbl, distLabel, col, Vector2.new(sp.X, sp.Y+rad+3), textSz, alpha)
+        dd.lbl.obj.Text = distLabel; dd.lbl.obj.Color = col; dd.lbl.obj.Position = Vector2.new(sp.X, sp.Y + rad + 3); dd.lbl.obj.Size = textSz; dd.lbl.obj.Transparency = 1 - alpha; dd.lbl.obj.Visible = true
+        
         if CFG.ShowLootLines and not isContainer then
-            if not dd.line then dd.line=mkLine(col,1,0.4) end
-            setLine(dd.line, getScreenBottom(), sp, col, math.clamp(0.25+(1-alpha)*0.35,0.25,0.6))
-        elseif dd.line then
-            hide(dd.line)
-        end
-    end
-end
-
--- ══════════════════════════════════════════════════════════
--- Hitmarker — O(1) swap-with-last pool
--- ══════════════════════════════════════════════════════════
-local HM_LINES={}; local HM_POOL={}
-
-local function getHMLines()
-    local n = #HM_POOL
-    if n > 0 then
-        local sl = HM_POOL[n]; HM_POOL[n] = nil; return sl
-    end
-    local lines={}
-    for i=1,4 do
-        local l=D.new("Line"); l.Color=CFG.ColHitmarker; l.Thickness=2; l.Visible=false; lines[i]=l
-    end
-    return lines
-end
-
-local function spawnHitmarker()
-    if not Cam then return end
-    local vp=Cam.ViewportSize; local cx=vp.X*0.5; local cy=vp.Y*0.5; local s=CFG.HitmarkerSize
-    local lines=getHMLines(); local gap=3
-    local offsets={
-        {Vector2.new(cx,cy-gap),Vector2.new(cx,cy-s)},
-        {Vector2.new(cx,cy+gap),Vector2.new(cx,cy+s)},
-        {Vector2.new(cx-gap,cy),Vector2.new(cx-s,cy)},
-        {Vector2.new(cx+gap,cy),Vector2.new(cx+s,cy)},
-    }
-    for i,l in ipairs(lines) do
-        l.Color=CFG.ColHitmarker; l.From=offsets[i][1]; l.To=offsets[i][2]
-        l.Transparency=0; l.Visible=true
-    end
-    HM_LINES[#HM_LINES+1]={lines=lines,expireAt=tick()+CFG.HitmarkerTime}
-end
-
-local function updateHitmarkers()
-    local now=tick(); local i=1
-    while i<=#HM_LINES do
-        local entry=HM_LINES[i]; local rem=entry.expireAt-now
-        if rem<=0 then
-            for _,l in ipairs(entry.lines) do l.Visible=false end
-            HM_POOL[#HM_POOL+1]=entry.lines
-            local last=#HM_LINES
-            HM_LINES[i]=HM_LINES[last]; HM_LINES[last]=nil
-        else
-            local alpha=math.clamp(rem/CFG.HitmarkerTime,0,1)
-            for _,l in ipairs(entry.lines) do l.Transparency=1-alpha end
-            i=i+1
-        end
-    end
-end
-
-local HitSound=nil
-local function ensureHitsound()
-    if HitSound and HitSound.Parent then return end
-    pcall(function()
-        local s=Instance.new("Sound"); s.SoundId="rbxassetid://264486467"
-        s.Volume=CFG.HitsoundVol; s.RollOffMaxDistance=0; s.Parent=LP.PlayerGui; HitSound=s
-    end)
-end
-local function playHitsound()
-    if not CFG.ShowHitsound then return end
-    ensureHitsound()
-    if HitSound then HitSound.Volume=CFG.HitsoundVol; pcall(function() HitSound:Play() end) end
-end
-local hitConn=nil
-local function connectHitEvent()
-    if hitConn then return end
-    local function tryConnect()
-        local remotes=RS:FindFirstChild("Events") or RS:FindFirstChild("Remotes") or RS
-        for _,name in ipairs({"HitEvent","DamageEvent","Hit","OnHit","HitConfirm"}) do
-            local ev=remotes:FindFirstChild(name)
-            if ev and ev:IsA("RemoteEvent") then
-                hitConn=ev.OnClientEvent:Connect(function()
-                    if CFG.ShowHitmarker then spawnHitmarker() end; playHitsound()
-                end)
-                return true
+            if not dd.line then
+                local lobj = D.new("Line"); lobj.Thickness=1; lobj.Visible=true
+                dd.line = {obj=lobj}
             end
-        end
-        return false
+            local vp = Cam.ViewportSize
+            dd.line.obj.From = Vector2.new(vp.X * 0.5, vp.Y - 4); dd.line.obj.To = sp; dd.line.obj.Color = col; dd.line.obj.Transparency = math.clamp(0.25 + (1 - alpha) * 0.35, 0.25, 0.6); dd.line.obj.Visible = true
+        elseif dd.line then dd.line.obj.Visible = false end
     end
-    if not tryConnect() then hitConn=RunService.Heartbeat:Connect(function() end) end
 end
 
 -- ══════════════════════════════════════════════════════════
--- Radar — indexed blip reset
+-- RADAR
 -- ══════════════════════════════════════════════════════════
-local RadObjs={}; local Blips={}; local BlipN=0
-
+local RadObjs = {}; local Blips = {}; local BlipN = 0
 local function getBlip()
     for i=1,BlipN do if not Blips[i].used then Blips[i].used=true; return Blips[i].obj end end
     local dot
@@ -1117,13 +671,10 @@ local function getBlip()
 end
 
 local function resetBlips()
-    for i=1,BlipN do
-        Blips[i].obj.Visible=false
-        Blips[i].used=false
-    end
+    for i=1,BlipN do Blips[i].obj.Visible=false; Blips[i].used=false end
 end
 
-local function ensureRadarObjs(center,r)
+local function ensureRadarObjs(center, r)
     if not RadObjs.bg then
         RadObjs.bg=D.new("Circle"); RadObjs.bg.Filled=true; RadObjs.bg.NumSides=64
         RadObjs.bg.Color=Color3.new(0,0,0); RadObjs.bg.Transparency=0.35; RadObjs.bg.Visible=true
@@ -1151,13 +702,11 @@ local function ensureRadarObjs(center,r)
         RadObjs.north.Size=11; RadObjs.north.Center=true; RadObjs.north.Outline=true
         RadObjs.north.Transparency=0; RadObjs.north.Visible=true; RadObjs.north.Font=FONT
     end
-    RadObjs.north.Position=Vector2.new(center.X,center.Y-r+11)
+    RadObjs.north.Position=Vector2.new(center.X, center.Y-r+11)
 end
 
 local function destroyRadarObjs()
-    for k,v in pairs(RadObjs) do
-        if v and v.Destroy then pcall(function() v:Destroy() end) end; RadObjs[k]=nil
-    end
+    for k,v in pairs(RadObjs) do if v and v.Destroy then pcall(function() v:Destroy() end) end; RadObjs[k]=nil end
 end
 
 local function drawRadar()
@@ -1165,9 +714,9 @@ local function drawRadar()
     if not Cam then return end
     local vp=Cam.ViewportSize; local r=CFG.RadarSize*0.5
     local cx,cy
-    if     CFG.RadarPos=="TopLeft"     then cx,cy=r+14,r+14
+    if CFG.RadarPos=="TopLeft" then cx,cy=r+14,r+14
     elseif CFG.RadarPos=="BottomRight" then cx,cy=vp.X-r-14,vp.Y-r-14
-    else                                    cx,cy=vp.X-r-14,r+14 end
+    else cx,cy=vp.X-r-14,r+14 end
     local center=Vector2.new(cx,cy)
     ensureRadarObjs(center,r); resetBlips()
     local hrp=getHRP(); if not hrp then return end
@@ -1184,48 +733,88 @@ local function drawRadar()
         if CIRCLE_OK then dot.Radius=(dotR or 3) else dot.Size=Vector2.new((dotR or 3)*2,(dotR or 3)*2) end
         dot.Visible=true
     end
-    if CFG.ShowPlayers then
-        for _,p in ipairs(Players:GetPlayers()) do
-            if p~=LP then
-                local c2=p.Character; local rr=c2 and c2:FindFirstChild("HumanoidRootPart")
-                if rr then plot(rr.Position,CFG.ColPlayer,4,true) end
+    if CFG.ShowContainers then for _,data in pairs(LootCache) do if data.ltype=="container" then plot(data.pos,data.col,4,true) end end end
+    if CFG.ShowExits then for _,data in pairs(LootCache) do if data.ltype=="exit" then plot(data.pos,CFG.ColExit,5,false) end end end
+    -- ESP цели на радаре
+    if CFG.ESP_Enabled then
+        for char, data in pairs(Drawings) do
+            local root = char:FindFirstChild("HumanoidRootPart")
+            if root then
+                plot(root.Position, data.IsPlayer and Color3.fromRGB(255,60,60) or Color3.fromRGB(255,165,0), 3, true)
             end
-        end
-    end
-    if CFG.ShowNPCs then
-        for _,data in pairs(NPCCache) do
-            if data.hrp and data.hrp.Parent then
-                plot(data.hrp.Position,CFG.ColNPC,3,true)
-            end
-        end
-    end
-    if CFG.ShowContainers then
-        for _,data in pairs(LootCache) do
-            if data.ltype=="container" then plot(data.pos,data.col,4,true) end
-        end
-    end
-    if CFG.ShowExits then
-        for _,data in pairs(LootCache) do
-            if data.ltype=="exit" then plot(data.pos,CFG.ColExit,5,false) end
         end
     end
 end
 
 -- ══════════════════════════════════════════════════════════
--- Lighting / No Grass
+-- HITMARKER
 -- ══════════════════════════════════════════════════════════
-local origL={
-    Brightness=Lighting.Brightness, FogEnd=Lighting.FogEnd,
-    FogStart=Lighting.FogStart, ClockTime=Lighting.ClockTime, Ambient=Lighting.Ambient,
-}
-local function applyLighting()
-    if CFG.Fullbright then
-        Lighting.Brightness=3; Lighting.ClockTime=12; Lighting.Ambient=Color3.fromRGB(180,180,180)
-    elseif CFG.NightMode then
-        Lighting.Brightness=0; Lighting.ClockTime=0; Lighting.Ambient=Color3.fromRGB(15,15,30)
-    else
-        Lighting.Brightness=origL.Brightness; Lighting.ClockTime=origL.ClockTime; Lighting.Ambient=origL.Ambient
+local HM_LINES={}; local HM_POOL={}
+local function getHMLines()
+    local n = #HM_POOL
+    if n > 0 then local sl = HM_POOL[n]; HM_POOL[n] = nil; return sl end
+    local lines={}
+    for i=1,4 do local l=D.new("Line"); l.Color=CFG.ColHitmarker; l.Thickness=2; l.Visible=false; lines[i]=l end
+    return lines
+end
+
+local function spawnHitmarker()
+    if not Cam then return end
+    local vp=Cam.ViewportSize; local cx=vp.X*0.5; local cy=vp.Y*0.5; local s=CFG.HitmarkerSize
+    local lines=getHMLines(); local gap=3
+    local offsets={{Vector2.new(cx,cy-gap),Vector2.new(cx,cy-s)},{Vector2.new(cx,cy+gap),Vector2.new(cx,cy+s)},{Vector2.new(cx-gap,cy),Vector2.new(cx-s,cy)},{Vector2.new(cx+gap,cy),Vector2.new(cx+s,cy)}}
+    for i,l in ipairs(lines) do l.Color=CFG.ColHitmarker; l.From=offsets[i][1]; l.To=offsets[i][2]; l.Transparency=0; l.Visible=true end
+    HM_LINES[#HM_LINES+1]={lines=lines,expireAt=tick()+CFG.HitmarkerTime}
+end
+
+local function updateHitmarkers()
+    local now=tick(); local i=1
+    while i<=#HM_LINES do
+        local entry=HM_LINES[i]; local rem=entry.expireAt-now
+        if rem<=0 then
+            for _,l in ipairs(entry.lines) do l.Visible=false end
+            HM_POOL[#HM_POOL+1]=entry.lines
+            local last=#HM_LINES; HM_LINES[i]=HM_LINES[last]; HM_LINES[last]=nil
+        else
+            local alpha=math.clamp(rem/CFG.HitmarkerTime,0,1)
+            for _,l in ipairs(entry.lines) do l.Transparency=1-alpha end
+            i=i+1
+        end
     end
+end
+
+local HitSound=nil
+local function ensureHitsound()
+    if HitSound and HitSound.Parent then return end
+    pcall(function() local s=Instance.new("Sound"); s.SoundId="rbxassetid://264486467"; s.Volume=CFG.HitsoundVol; s.RollOffMaxDistance=0; s.Parent=LP.PlayerGui; HitSound=s end)
+end
+local function playHitsound()
+    if not CFG.ShowHitsound then return end
+    ensureHitsound()
+    if HitSound then HitSound.Volume=CFG.HitsoundVol; pcall(function() HitSound:Play() end) end
+end
+local hitConn=nil
+local function connectHitEvent()
+    if hitConn then return end
+    local remotes=RS:FindFirstChild("Events") or RS:FindFirstChild("Remotes") or RS
+    for _,name in ipairs({"HitEvent","DamageEvent","Hit","OnHit","HitConfirm"}) do
+        local ev=remotes:FindFirstChild(name)
+        if ev and ev:IsA("RemoteEvent") then
+            hitConn=ev.OnClientEvent:Connect(function() if CFG.ShowHitmarker then spawnHitmarker() end; playHitsound() end)
+            return true
+        end
+    end
+    return false
+end
+
+-- ══════════════════════════════════════════════════════════
+-- VISUALS
+-- ══════════════════════════════════════════════════════════
+local origL={Brightness=Lighting.Brightness, FogEnd=Lighting.FogEnd, FogStart=Lighting.FogStart, ClockTime=Lighting.ClockTime, Ambient=Lighting.Ambient}
+local function applyLighting()
+    if CFG.Fullbright then Lighting.Brightness=3; Lighting.ClockTime=12; Lighting.Ambient=Color3.fromRGB(180,180,180)
+    elseif CFG.NightMode then Lighting.Brightness=0; Lighting.ClockTime=0; Lighting.Ambient=Color3.fromRGB(15,15,30)
+    else Lighting.Brightness=origL.Brightness; Lighting.ClockTime=origL.ClockTime; Lighting.Ambient=origL.Ambient end
     Lighting.FogEnd=CFG.NoFog and 1e6 or origL.FogEnd
     Lighting.FogStart=CFG.NoFog and 1e6 or origL.FogStart
 end
@@ -1237,89 +826,18 @@ local function applyNoGrass()
 end
 
 -- ══════════════════════════════════════════════════════════
--- Inventory Viewer
--- ══════════════════════════════════════════════════════════
-local InvGui=nil
-local function showInventory(player)
-    if InvGui and InvGui.Parent then InvGui:Destroy(); InvGui=nil end
-    if not player then return end
-    local pf=RS:FindFirstChild("Players"); local pp=pf and pf:FindFirstChild(player.Name)
-    local inv=pp and pp:FindFirstChild("Inventory")
-    local sg=Instance.new("ScreenGui"); sg.Name="OllieInvViewer"
-    sg.ResetOnSpawn=false; sg.IgnoreGuiInset=true
-    sg.ZIndexBehavior=Enum.ZIndexBehavior.Sibling; sg.Parent=LP.PlayerGui
-    local frame=Instance.new("Frame"); frame.Size=UDim2.new(0,300,0,400)
-    frame.Position=UDim2.new(0.5,-150,0.5,-200); frame.BackgroundColor3=Color3.fromRGB(20,20,25)
-    frame.BorderSizePixel=0; frame.Parent=sg
-    local title=Instance.new("TextLabel"); title.Size=UDim2.new(1,0,0,36)
-    title.Text="  "..player.Name; title.TextColor3=Color3.fromRGB(100,220,255)
-    title.BackgroundColor3=Color3.fromRGB(12,12,16); title.BorderSizePixel=0
-    title.Font=Enum.Font.GothamBold; title.TextSize=15; title.Parent=frame
-    local closeBtn=Instance.new("TextButton"); closeBtn.Size=UDim2.new(0,30,0,30)
-    closeBtn.Position=UDim2.new(1,-33,0,3); closeBtn.Text="✕"
-    closeBtn.TextColor3=Color3.fromRGB(255,80,80); closeBtn.BackgroundColor3=Color3.fromRGB(12,12,16)
-    closeBtn.BorderSizePixel=0; closeBtn.Font=Enum.Font.GothamBold; closeBtn.TextSize=16
-    closeBtn.Parent=frame
-    closeBtn.MouseButton1Click:Connect(function() sg:Destroy(); InvGui=nil end)
-    local scroll=Instance.new("ScrollingFrame"); scroll.Size=UDim2.new(1,-8,1,-44)
-    scroll.Position=UDim2.new(0,4,0,40); scroll.BackgroundTransparency=1
-    scroll.BorderSizePixel=0; scroll.ScrollBarThickness=4; scroll.Parent=frame
-    local layout=Instance.new("UIListLayout"); layout.SortOrder=Enum.SortOrder.LayoutOrder
-    layout.Padding=UDim.new(0,2); layout.Parent=scroll
-    local items={}
-    if inv then
-        for _,item in ipairs(inv:GetChildren()) do
-            items[#items+1]={name=item.Name,price=price(item.Name)}
-        end
-        table.sort(items,function(a,b) return a.price>b.price end)
-    end
-    if #items==0 then
-        local empty=Instance.new("TextLabel"); empty.Size=UDim2.new(1,0,0,30)
-        empty.Text="Инвентарь пуст"; empty.TextColor3=Color3.fromRGB(120,120,120)
-        empty.BackgroundTransparency=1; empty.Font=Enum.Font.Gotham
-        empty.TextSize=13; empty.Parent=scroll
-    else
-        for i,item in ipairs(items) do
-            local row=Instance.new("Frame"); row.Size=UDim2.new(1,0,0,26)
-            row.BackgroundColor3=i%2==0 and Color3.fromRGB(18,18,24) or Color3.fromRGB(24,24,32)
-            row.BorderSizePixel=0; row.LayoutOrder=i; row.Parent=scroll
-            local nm=Instance.new("TextLabel"); nm.Size=UDim2.new(0.65,0,1,0)
-            nm.Text="  "..item.name; nm.TextColor3=Color3.fromRGB(220,215,200)
-            nm.BackgroundTransparency=1; nm.Font=Enum.Font.Gotham; nm.TextSize=12
-            nm.TextXAlignment=Enum.TextXAlignment.Left; nm.Parent=row
-            local pr=Instance.new("TextLabel"); pr.Size=UDim2.new(0.35,-4,1,0)
-            pr.Position=UDim2.new(0.65,0,0,0)
-            pr.Text=item.price>0 and (tostring(item.price).." P") or "—"
-            pr.TextColor3=item.price>0 and Color3.fromRGB(255,210,60) or Color3.fromRGB(100,100,100)
-            pr.BackgroundTransparency=1; pr.Font=Enum.Font.GothamBold; pr.TextSize=12
-            pr.TextXAlignment=Enum.TextXAlignment.Right; pr.Parent=row
-        end
-    end
-    scroll.CanvasSize=UDim2.new(0,0,0,math.max(#items*28,10)); InvGui=sg
-end
-
--- ══════════════════════════════════════════════════════════
--- Aimbot — Velocity fallback, FOV object lifetime fix
+-- AIMBOT
 -- ══════════════════════════════════════════════════════════
 local aimTarget=nil; local aimLockUntil=0; local fovObj=nil; local prevTargetHP=nil
-
 local function updateFOV()
-    if not (CFG.ShowFOVCircle and CFG.AimOn) then
-        if fovObj then fovObj:Destroy(); fovObj=nil end; return
-    end
+    if not (CFG.ShowFOVCircle and CFG.AimOn) then if fovObj then fovObj:Destroy(); fovObj=nil end; return end
     if not Cam then return end
-    if not fovObj then
-        fovObj=D.new("Circle"); fovObj.Filled=false; fovObj.NumSides=64
-        fovObj.Color=CFG.ColFOV; fovObj.Thickness=1; fovObj.Transparency=0.6; fovObj.Visible=true
-    end
+    if not fovObj then fovObj=D.new("Circle"); fovObj.Filled=false; fovObj.NumSides=64; fovObj.Color=CFG.ColFOV; fovObj.Thickness=1; fovObj.Transparency=0.6; fovObj.Visible=true end
     local vp=Cam.ViewportSize
     fovObj.Position=Vector2.new(vp.X*.5,vp.Y*.5); fovObj.Radius=CFG.AimFOV
 end
 
-local function getAimPart(char)
-    return char:FindFirstChild(CFG.AimPart) or char:FindFirstChild("Head") or char:FindFirstChild("HumanoidRootPart")
-end
-
+local function getAimPart(char) return char:FindFirstChild(CFG.AimPart) or char:FindFirstChild("Head") or char:FindFirstChild("HumanoidRootPart") end
 local function getPartVelocity(part)
     local ok, vel = pcall(function() return part.AssemblyLinearVelocity end)
     if ok and vel then return vel end
@@ -1327,11 +845,9 @@ local function getPartVelocity(part)
     if ok2 and vel2 then return vel2 end
     return Vector3.new()
 end
-
 local function getPredictedPos(part)
     if not CFG.AimPrediction then return part.Position end
-    local vel = getPartVelocity(part)
-    return part.Position + vel * CFG.AimPredictMult
+    return part.Position + getPartVelocity(part) * CFG.AimPredictMult
 end
 
 local function findTarget()
@@ -1353,10 +869,16 @@ local function findTarget()
         end
     end
     if CFG.AimNPCs then
-        for m,data in pairs(NPCCache) do check(m,data.hum) end
+        for char,_ in pairs(Drawings) do
+            if not Drawings[char].IsPlayer then
+                check(char, char:FindFirstChildOfClass("Humanoid"))
+            end
+        end
     end
     return best
 end
+
+local function smoothStep(t) t=math.clamp(t,0,1); return t*t*(3-2*t) end
 
 local function updateAim()
     updateFOV()
@@ -1364,16 +886,12 @@ local function updateAim()
     local now=tick()
     local pressed=UIS:IsMouseButtonPressed(Enum.UserInputType.MouseButton2)
     if pressed then
-        if not aimTarget or not aimTarget.Parent then
-            aimTarget=findTarget(); aimLockUntil=aimTarget and (now+CFG.AimLockDuration) or 0; prevTargetHP=nil
-        end
+        if not aimTarget or not aimTarget.Parent then aimTarget=findTarget(); aimLockUntil=aimTarget and (now+CFG.AimLockDuration) or 0; prevTargetHP=nil end
         if aimTarget then
             local hum=aimTarget.Parent and aimTarget.Parent:FindFirstChildOfClass("Humanoid")
             if hum then
                 local hp=hum.Health
-                if prevTargetHP and hp<prevTargetHP then
-                    if CFG.ShowHitmarker then spawnHitmarker() end; playHitsound()
-                end
+                if prevTargetHP and hp<prevTargetHP then if CFG.ShowHitmarker then spawnHitmarker() end; playHitsound() end
                 prevTargetHP=hp
             end
             local targetPos=getPredictedPos(aimTarget)
@@ -1381,7 +899,7 @@ local function updateAim()
             local rawSpeed=CFG.AimSpeed/math.max(CFG.AimSmoothing*0.1,0.01)
             local t_=smoothStep(rawSpeed)
             local nl=Cam.CFrame.LookVector:Lerp(dir,t_)
-            Cam.CFrame=CFrame.lookAt(Cam.CFrame.Position,Cam.CFrame.Position+nl)
+            Cam.CFrame=CFG.lookAt and CFrame.lookAt(Cam.CFrame.Position,Cam.CFrame.Position+nl) or CFrame.new(Cam.CFrame.Position,Cam.CFrame.Position+nl)
             aimLockUntil=now+CFG.AimLockDuration
         end
     else
@@ -1390,240 +908,184 @@ local function updateAim()
 end
 
 -- ══════════════════════════════════════════════════════════
--- Render loop — Heartbeat primary (Delta Android)
+-- EVENT HOOKS & RENDER LOOP
 -- ══════════════════════════════════════════════════════════
-local lastLoot=0; local LOOT_INT=0.5; local conn=nil
-local NPC_UPD_INT=0.8; local lastNPCUpd=0
+local function setupPlayer(plr)
+    if plr==LP then return end
+    plr.CharacterAdded:Connect(function(char) task.wait(0.5); safe(createESPFor,char,true) end)
+    if plr.Character then safe(createESPFor, plr.Character, true) end
+end
+Players.PlayerAdded:Connect(setupPlayer)
+Players.PlayerRemoving:Connect(function(plr) if plr.Character then removeESPFor(plr.Character) end end)
+for _,p in pairs(Players:GetPlayers()) do setupPlayer(p) end
+
+Workspace.DescendantAdded:Connect(function(obj)
+    if CFG.ESP_Enabled and CFG.ShowNPCs then
+        if obj:IsA("Model") and obj:FindFirstChildOfClass("Humanoid") and isNPC(obj) then safe(createESPFor,obj,false) end
+    end
+end)
+Workspace.DescendantRemoving:Connect(function(obj)
+    if obj:IsA("Model") and Drawings[obj] then removeESPFor(obj) end
+end)
+
+local lastLoot = 0; local LOOT_INT = 0.5; local conn = nil; local Running = false
 
 local function renderFrame()
     refreshCam(); if not Cam then return end
-    local now=tick()
-
-    if now-lastNPCUpd >= NPC_UPD_INT then
-        lastNPCUpd = now
-        pcall(updateNPCCache)
+    local now = tick()
+    
+    if CFG.ESP_Enabled then safe(updateESP) end
+    
+    if now - lastLoot >= LOOT_INT then
+        lastLoot = now
+        pcall(updateLootCache)
     end
-
-    local ok, err = pcall(espRender)
-    if not ok then warn("[ESP ERR]", tostring(err)) end
-
-    if now-lastLoot>=LOOT_INT then
-        lastLoot=now
-        pcall(updateLootCache); pcall(cleanWCache)
-    end
-    pcall(drawLootLayer); pcall(drawRadar); pcall(updateAim); pcall(updateHitmarkers)
+    pcall(drawLootLayer)
+    pcall(drawRadar)
+    pcall(updateAim)
+    pcall(updateHitmarkers)
 end
 
--- ══════════════════════════════════════════════════════════
--- Start / Stop
--- ══════════════════════════════════════════════════════════
-local Running=false
 function StartHub()
-    if Running then return end; Running=true
-    buildPriceMap(); buildWeaponSet()
+    if Running then return end; Running = true
     connectHitEvent(); ensureHitsound(); applyLighting(); applyNoGrass()
+    if conn then conn:Disconnect() end
     conn = RunService.Heartbeat:Connect(renderFrame)
 end
 
 function StopHub()
-    Running=false
+    Running = false
     if conn then conn:Disconnect(); conn=nil end
     if hitConn then pcall(function() hitConn:Disconnect() end); hitConn=nil end
-    for k in pairs(ESPData) do espClear(k) end
-    for key in pairs(SkelLines) do skelClear(key) end
-    for obj in pairs(LootDraw) do killLootDraw(obj) end; LootDraw={}; LootCache={}
+    for obj in pairs(LootDraw) do killLootDraw(obj) end; LootDraw = {}; LootCache = {}
     for _,c in ipairs(AttrConns) do pcall(function() c:Disconnect() end) end
     table.clear(AttrConns); table.clear(WatchedContainers); table.clear(WatchedCorpses)
     table.clear(OpenedContainers); table.clear(PlayerOpened)
-    for _, conns in pairs(PromptConns) do
-        for _, conn in ipairs(conns) do pcall(function() conn:Disconnect() end) end
-    end
-    PromptConns={}
+    for _,conns in pairs(PromptConns) do for _,c in ipairs(conns) do pcall(function() c:Disconnect() end) end end
+    PromptConns = {}
     for _,entry in ipairs(HM_LINES) do for _,l in ipairs(entry.lines) do l.Visible=false end end
-    HM_LINES={}; HM_POOL={}
+    HM_LINES = {}; HM_POOL = {}
     destroyRadarObjs()
     for i=1,BlipN do pcall(function() Blips[i].obj:Destroy() end) end
-    Blips={}; BlipN=0
+    Blips = {}; BlipN = 0
     if fovObj then fovObj:Destroy(); fovObj=nil end
-    if InvGui and InvGui.Parent then InvGui:Destroy(); InvGui=nil end
-    if origGrassOn~=nil then
+    if origGrassOn ~= nil then
         local terrain=Workspace:FindFirstChildOfClass("Terrain")
         if terrain then terrain.Decoration=origGrassOn end; origGrassOn=nil
     end
-    -- v25.7-clean: clearBpCache убран из StopHub
-    table.clear(NPCCache)
+    clearAllESP()
     applyLighting()
 end
 
 -- ══════════════════════════════════════════════════════════
--- GUI (Rayfield)
+-- RAYFIELD GUI
 -- ══════════════════════════════════════════════════════════
 local RF
 do
-    local ok,lib=pcall(function()
-        return loadstring(game:HttpGet("https://sirius.menu/rayfield"))()
-    end)
-    if ok and lib then RF=lib
-    else warn("[OLLIE] Rayfield недоступен"); StartHub(); return end
+    local ok,lib=pcall(function() return loadstring(game:HttpGet("https://sirius.menu/rayfield"))() end)
+    if ok and lib then RF=lib else warn("[OLLIE] Rayfield недоступен"); StartHub(); return end
 end
 
-local Win=RF:CreateWindow({
-    Name="OLLIE HUB  v25.7-clean", LoadingTitle="OLLIE HUB",
-    LoadingSubtitle="ESP+ v25.7-clean  Android/Delta", Theme="Default",
+local Win = RF:CreateWindow({
+    Name="OLLIE HUB v26.0", LoadingTitle="OLLIE HUB",
+    LoadingSubtitle="Full Merge Android/Delta", Theme="Default",
     ToggleUIKeybind="K", ConfigurationSaving={Enabled=false},
     Discord={Enabled=false}, KeySystem=false,
 })
 
--- ════ Tab: ESP ════
-local T1=Win:CreateTab("ESP","eye")
+-- Tab: ESP
+local T_ESP = Win:CreateTab("ESP", "eye")
+T_ESP:CreateSection("General")
+T_ESP:CreateToggle({Name="Enable ESP", CurrentValue=CFG.ESP_Enabled, Flag="ESP_Enabled", Callback=function(s) CFG.ESP_Enabled=s; if s then refreshTargets() else clearAllESP() end end})
+T_ESP:CreateSection("Targets")
+T_ESP:CreateToggle({Name="Players", CurrentValue=CFG.ShowPlayers, Flag="ShowPlayers", Callback=function(s) CFG.ShowPlayers=s; if CFG.ESP_Enabled then refreshTargets() end end})
+T_ESP:CreateToggle({Name="Hostile NPCs Only", CurrentValue=CFG.ShowNPCs, Flag="ShowNPCs", Callback=function(s) CFG.ShowNPCs=s; if CFG.ESP_Enabled then refreshTargets() end end})
+T_ESP:CreateSection("Visuals")
+T_ESP:CreateToggle({Name="Box", CurrentValue=CFG.ShowBox, Flag="Show_Box", Callback=function(s) CFG.ShowBox=s end})
+T_ESP:CreateToggle({Name="Line", CurrentValue=CFG.ShowLine, Flag="Show_Line", Callback=function(s) CFG.ShowLine=s end})
+T_ESP:CreateToggle({Name="Name", CurrentValue=CFG.ShowName, Flag="Show_Name", Callback=function(s) CFG.ShowName=s end})
+T_ESP:CreateToggle({Name="Distance", CurrentValue=CFG.ShowDistance, Flag="Show_Distance", Callback=function(s) CFG.ShowDistance=s end})
+T_ESP:CreateToggle({Name="Health", CurrentValue=CFG.ShowHealth, Flag="Show_Health", Callback=function(s) CFG.ShowHealth=s end})
+T_ESP:CreateSection("Box Scaling")
+T_ESP:CreateToggle({Name="Dynamic Box Size", CurrentValue=CFG.BoxScaling, Flag="Box_Scaling", Callback=function(s) CFG.BoxScaling=s end})
+T_ESP:CreateSlider({Name="Base Box Width", Range={20,100}, Increment=5, CurrentValue=CFG.BaseBoxWidth, Flag="Base_Box_W", Callback=function(v) CFG.BaseBoxWidth=v end})
+T_ESP:CreateSlider({Name="Base Box Height", Range={30,150}, Increment=5, CurrentValue=CFG.BaseBoxHeight, Flag="Base_Box_H", Callback=function(v) CFG.BaseBoxHeight=v end})
+T_ESP:CreateSection("Name Background")
+T_ESP:CreateToggle({Name="Show Background", CurrentValue=CFG.NameBackground, Flag="Name_BG", Callback=function(s) CFG.NameBackground=s end})
+T_ESP:CreateSlider({Name="Background Transparency", Range={0,1}, Increment=0.05, CurrentValue=CFG.NameBgTransparency, Flag="Name_BG_Transparency", Callback=function(v) CFG.NameBgTransparency=v end})
+T_ESP:CreateSlider({Name="Background Padding", Range={0,10}, Increment=1, CurrentValue=CFG.NameBgPadding, Flag="Name_BG_Padding", Callback=function(v) CFG.NameBgPadding=v end})
+T_ESP:CreateSection("Player Color")
+T_ESP:CreateColorPicker({Name="Player Color", Color=CFG.PlayerColor, Flag="Player_Color", Callback=function(c) CFG.PlayerColor=c end})
+T_ESP:CreateToggle({Name="Player RGB", CurrentValue=CFG.PlayerRGB, Flag="Player_RGB", Callback=function(s) CFG.PlayerRGB=s end})
+T_ESP:CreateSlider({Name="Player RGB Speed", Range={0.1,5}, Increment=0.1, CurrentValue=CFG.PlayerRGBSpeed, Flag="Player_RGB_Speed", Callback=function(v) CFG.PlayerRGBSpeed=v end})
+T_ESP:CreateSection("NPC Color")
+T_ESP:CreateColorPicker({Name="NPC Color", Color=CFG.NPCColor, Flag="NPC_Color", Callback=function(c) CFG.NPCColor=c end})
+T_ESP:CreateToggle({Name="NPC RGB", CurrentValue=CFG.NPCRGB, Flag="NPC_RGB", Callback=function(s) CFG.NPCRGB=s end})
+T_ESP:CreateSlider({Name="NPC RGB Speed", Range={0.1,5}, Increment=0.1, CurrentValue=CFG.NPCRGBSpeed, Flag="NPC_RGB_Speed", Callback=function(v) CFG.NPCRGBSpeed=v end})
+T_ESP:CreateSlider({Name="Max Distance", Range={100,10000}, Increment=100, Suffix="studs", CurrentValue=CFG.MaxDistance, Flag="Max_Distance", Callback=function(v) CFG.MaxDistance=v end})
 
-T1:CreateSection("Игроки / NPC")
-T1:CreateToggle({Name="Игроки (красный)", CurrentValue=CFG.ShowPlayers, Flag="ShowPlayers",
-    Callback=function(v) CFG.ShowPlayers=v end})
-T1:CreateToggle({Name="NPC (зелёный)",    CurrentValue=CFG.ShowNPCs,    Flag="ShowNPCs",
-    Callback=function(v) CFG.ShowNPCs=v end})
-T1:CreateToggle({Name="Боксы",            CurrentValue=CFG.ShowBoxes,   Flag="ShowBoxes",
-    Callback=function(v) CFG.ShowBoxes=v end})
-T1:CreateToggle({Name="Никнейм",          CurrentValue=CFG.ShowName,     Flag="ShowName",
-    Callback=function(v) CFG.ShowName=v end})
-T1:CreateToggle({Name="Дистанция",        CurrentValue=CFG.ShowDistance, Flag="ShowDistance",
-    Callback=function(v) CFG.ShowDistance=v end})
-T1:CreateToggle({Name="HP бар",           CurrentValue=CFG.ShowHP,       Flag="ShowHP",
-    Callback=function(v) CFG.ShowHP=v end})
-T1:CreateToggle({Name="Линии (красные)",  CurrentValue=CFG.ShowLines,    Flag="ShowLines",
-    Callback=function(v) CFG.ShowLines=v end})
-T1:CreateToggle({Name="Скелет ESP",       CurrentValue=CFG.ShowSkeleton, Flag="ShowSkeleton",
-    Callback=function(v) CFG.ShowSkeleton=v
-        if not v then
-            for key in pairs(SkelLines) do skelClear(key) end
-        end
-    end})
-T1:CreateSlider({Name="Дистанция (игроки)", Range={100,1200}, Increment=25, Suffix="st",
-    CurrentValue=CFG.MaxDistPlayer, Flag="MaxDistPlayer", Callback=function(v) CFG.MaxDistPlayer=v end})
-T1:CreateSlider({Name="Дистанция (NPC)",    Range={100,1200}, Increment=25, Suffix="st",
-    CurrentValue=CFG.MaxDistNPC,    Flag="MaxDistNPC",    Callback=function(v) CFG.MaxDistNPC=v    end})
-T1:CreateSlider({Name="Толщина бокса",  Range={1,5}, Increment=1, CurrentValue=CFG.BoxThick,
-    Flag="BoxThick", Callback=function(v) CFG.BoxThick=v end})
-T1:CreateSlider({Name="Ширина HP", Range={2,8}, Increment=1, CurrentValue=CFG.HPBarW,
-    Flag="HPBarW", Callback=function(v) CFG.HPBarW=v end})
-T1:CreateSlider({Name="Размер текста", Range={9,20}, Increment=1, CurrentValue=CFG.TextSize,
-    Flag="TextSize", Callback=function(v) CFG.TextSize=v end})
+-- Tab: Loot
+local T_Loot = Win:CreateTab("Loot", "box")
+T_Loot:CreateSection("Containers")
+T_Loot:CreateToggle({Name="ESP Containers", CurrentValue=CFG.ShowContainers, Flag="ShowContainers", Callback=function(v) CFG.ShowContainers=v end})
+T_Loot:CreateToggle({Name="Military", CurrentValue=CFG.ShowMilitary, Flag="ShowMilitary", Callback=function(v) CFG.ShowMilitary=v end})
+T_Loot:CreateToggle({Name="Medical/Food", CurrentValue=CFG.ShowMedical, Flag="ShowMedical", Callback=function(v) CFG.ShowMedical=v end})
+T_Loot:CreateToggle({Name="Hidden", CurrentValue=CFG.ShowHidden, Flag="ShowHidden", Callback=function(v) CFG.ShowHidden=v end})
+T_Loot:CreateToggle({Name="Other", CurrentValue=CFG.ShowOther, Flag="ShowOther", Callback=function(v) CFG.ShowOther=v end})
+T_Loot:CreateToggle({Name="Hide Opened", CurrentValue=CFG.RemoveWhenOpened, Flag="RemoveWhenOpened", Callback=function(v) CFG.RemoveWhenOpened=v end})
+T_Loot:CreateSlider({Name="Dot Size", Range={3,14}, Increment=1, CurrentValue=CFG.LootDotRadius, Flag="LootDotRadius", Callback=function(v) CFG.LootDotRadius=v end})
+T_Loot:CreateSlider({Name="Max Distance", Range={50,600}, Increment=25, Suffix="st", CurrentValue=CFG.LootMaxDist, Flag="LootMaxDist", Callback=function(v) CFG.LootMaxDist=v end})
+T_Loot:CreateSlider({Name="Max Visible", Range={10,120}, Increment=5, CurrentValue=CFG.MaxLootVisible, Flag="MaxLootVisible", Callback=function(v) CFG.MaxLootVisible=v end})
+T_Loot:CreateSection("Other Loot")
+T_Loot:CreateToggle({Name="Corpses", CurrentValue=CFG.ShowCorpses, Flag="ShowCorpses", Callback=function(v) CFG.ShowCorpses=v end})
+T_Loot:CreateToggle({Name="Drops", CurrentValue=CFG.ShowDrops, Flag="ShowDrops", Callback=function(v) CFG.ShowDrops=v end})
+T_Loot:CreateToggle({Name="Exits", CurrentValue=CFG.ShowExits, Flag="ShowExits", Callback=function(v) CFG.ShowExits=v end})
+T_Loot:CreateToggle({Name="Quests", CurrentValue=CFG.ShowQuests, Flag="ShowQuests", Callback=function(v) CFG.ShowQuests=v end})
 
-T1:CreateSection("Контейнеры")
-T1:CreateToggle({Name="ESP контейнеров",   CurrentValue=CFG.ShowContainers, Flag="ShowContainers",
-    Callback=function(v) CFG.ShowContainers=v end})
-T1:CreateToggle({Name="Военные",  CurrentValue=CFG.ShowMilitary, Flag="ShowMilitary",
-    Callback=function(v) CFG.ShowMilitary=v end})
-T1:CreateToggle({Name="Мед/Еда",  CurrentValue=CFG.ShowMedical,  Flag="ShowMedical",
-    Callback=function(v) CFG.ShowMedical=v end})
-T1:CreateToggle({Name="Скрытые",  CurrentValue=CFG.ShowHidden,   Flag="ShowHidden",
-    Callback=function(v) CFG.ShowHidden=v end})
-T1:CreateToggle({Name="Прочие",   CurrentValue=CFG.ShowOther,    Flag="ShowOther",
-    Callback=function(v) CFG.ShowOther=v end})
-T1:CreateToggle({Name="Скрывать открытые", CurrentValue=CFG.RemoveWhenOpened, Flag="RemoveWhenOpened",
-    Callback=function(v) CFG.RemoveWhenOpened=v end})
-T1:CreateSlider({Name="Размер кружка",  Range={3,14}, Increment=1, CurrentValue=CFG.LootDotRadius,
-    Flag="LootDotRadius", Callback=function(v) CFG.LootDotRadius=v end})
-T1:CreateSlider({Name="Дальность лута", Range={50,600}, Increment=25, Suffix="st",
-    CurrentValue=CFG.LootMaxDist, Flag="LootMaxDist", Callback=function(v) CFG.LootMaxDist=v end})
-T1:CreateSlider({Name="Макс. меток", Range={10,120}, Increment=5,
-    CurrentValue=CFG.MaxLootVisible, Flag="MaxLootVisible", Callback=function(v) CFG.MaxLootVisible=v end})
+-- Tab: Combat (Aimbot + Hitmarker)
+local T_Combat = Win:CreateTab("Combat", "crosshair")
+T_Combat:CreateSection("Aimbot (RMB)")
+T_Combat:CreateToggle({Name="Enable Aimbot", CurrentValue=CFG.AimOn, Flag="AimOn", Callback=function(v) CFG.AimOn=v; if not v and fovObj then fovObj:Destroy(); fovObj=nil end end})
+T_Combat:CreateToggle({Name="Show FOV Circle", CurrentValue=CFG.ShowFOVCircle, Flag="ShowFOVCircle", Callback=function(v) CFG.ShowFOVCircle=v; if not v and fovObj then fovObj:Destroy(); fovObj=nil end end})
+T_Combat:CreateToggle({Name="Target Players", CurrentValue=CFG.AimPlayers, Flag="AimPlayers", Callback=function(v) CFG.AimPlayers=v end})
+T_Combat:CreateToggle({Name="Target NPCs", CurrentValue=CFG.AimNPCs, Flag="AimNPCs", Callback=function(v) CFG.AimNPCs=v end})
+T_Combat:CreateToggle({Name="Prediction", CurrentValue=CFG.AimPrediction, Flag="AimPrediction", Callback=function(v) CFG.AimPrediction=v end})
+T_Combat:CreateSlider({Name="Speed", Range={1,10}, Increment=1, CurrentValue=math.max(1,math.floor(CFG.AimSpeed*20)), Flag="AimSpeed", Callback=function(v) CFG.AimSpeed=v/20 end})
+T_Combat:CreateSlider({Name="Smoothing", Range={1,20}, Increment=1, CurrentValue=CFG.AimSmoothing, Flag="AimSmoothing", Callback=function(v) CFG.AimSmoothing=v end})
+T_Combat:CreateSlider({Name="FOV", Range={30,350}, Increment=5, CurrentValue=CFG.AimFOV, Flag="AimFOV", Callback=function(v) CFG.AimFOV=v end})
+T_Combat:CreateSlider({Name="Lock sec", Range={1,20}, Increment=1, CurrentValue=math.floor(CFG.AimLockDuration*10), Flag="AimLockDuration", Callback=function(v) CFG.AimLockDuration=v/10 end})
+T_Combat:CreateDropdown({Name="Body Part", Options={"Head","UpperTorso","Torso","HumanoidRootPart"}, CurrentOption={CFG.AimPart}, Flag="AimPart", Callback=function(v) CFG.AimPart=v[1]; aimTarget=nil end})
+T_Combat:CreateSection("Hitmarker")
+T_Combat:CreateToggle({Name="Hitmarker", CurrentValue=CFG.ShowHitmarker, Flag="ShowHitmarker", Callback=function(v) CFG.ShowHitmarker=v end})
+T_Combat:CreateToggle({Name="Hitsound", CurrentValue=CFG.ShowHitsound, Flag="ShowHitsound", Callback=function(v) CFG.ShowHitsound=v end})
+T_Combat:CreateSlider({Name="Size", Range={5,30}, Increment=1, CurrentValue=CFG.HitmarkerSize, Flag="HitmarkerSize", Callback=function(v) CFG.HitmarkerSize=v end})
+T_Combat:CreateSlider({Name="Time x0.1s", Range={1,20}, Increment=1, CurrentValue=math.floor(CFG.HitmarkerTime*10), Flag="HitmarkerTime", Callback=function(v) CFG.HitmarkerTime=v/10 end})
+T_Combat:CreateSlider({Name="Volume", Range={0,10}, Increment=1, CurrentValue=math.floor(CFG.HitsoundVol*10), Flag="HitsoundVol", Callback=function(v) CFG.HitsoundVol=v/10 end})
 
-T1:CreateSection("Прочий лут")
-T1:CreateToggle({Name="Трупы", CurrentValue=CFG.ShowCorpses, Flag="ShowCorpses", Callback=function(v) CFG.ShowCorpses=v end})
-T1:CreateToggle({Name="Дроп",  CurrentValue=CFG.ShowDrops,   Flag="ShowDrops",   Callback=function(v) CFG.ShowDrops=v   end})
-T1:CreateToggle({Name="Выходы",CurrentValue=CFG.ShowExits,   Flag="ShowExits",   Callback=function(v) CFG.ShowExits=v   end})
-T1:CreateToggle({Name="Квесты",CurrentValue=CFG.ShowQuests,  Flag="ShowQuests",  Callback=function(v) CFG.ShowQuests=v  end})
+-- Tab: Radar
+local T_Radar = Win:CreateTab("Radar", "radar")
+T_Radar:CreateToggle({Name="Radar", CurrentValue=CFG.RadarOn, Flag="RadarOn", Callback=function(v) CFG.RadarOn=v end})
+T_Radar:CreateSlider({Name="Size", Range={100,280}, Increment=10, CurrentValue=CFG.RadarSize, Flag="RadarSize", Callback=function(v) CFG.RadarSize=v end})
+T_Radar:CreateSlider({Name="Range", Range={100,700}, Increment=25, Suffix="st", CurrentValue=CFG.RadarRange, Flag="RadarRange", Callback=function(v) CFG.RadarRange=v end})
+T_Radar:CreateDropdown({Name="Position", Options={"TopRight","TopLeft","BottomRight"}, CurrentOption={CFG.RadarPos}, Flag="RadarPos", Callback=function(v) CFG.RadarPos=v[1] end})
 
--- ════ Tab: Combat ════
-local T6=Win:CreateTab("Combat","sword")
-T6:CreateSection("Hitmarker")
-T6:CreateToggle({Name="Хитмаркер", CurrentValue=CFG.ShowHitmarker, Flag="ShowHitmarker", Callback=function(v) CFG.ShowHitmarker=v end})
-T6:CreateToggle({Name="Хитсаунд",  CurrentValue=CFG.ShowHitsound,  Flag="ShowHitsound",  Callback=function(v) CFG.ShowHitsound=v  end})
-T6:CreateSlider({Name="Размер", Range={5,30}, Increment=1, CurrentValue=CFG.HitmarkerSize,
-    Flag="HitmarkerSize", Callback=function(v) CFG.HitmarkerSize=v end})
-T6:CreateSlider({Name="Время ×0.1с", Range={1,20}, Increment=1,
-    CurrentValue=math.floor(CFG.HitmarkerTime*10), Flag="HitmarkerTime",
-    Callback=function(v) CFG.HitmarkerTime=v/10 end})
-T6:CreateSlider({Name="Громкость", Range={0,10}, Increment=1,
-    CurrentValue=math.floor(CFG.HitsoundVol*10), Flag="HitsoundVol",
-    Callback=function(v) CFG.HitsoundVol=v/10 end})
+-- Tab: Visual
+local T_Visual = Win:CreateTab("Visual", "sun")
+T_Visual:CreateToggle({Name="Fullbright", CurrentValue=CFG.Fullbright, Flag="Fullbright", Callback=function(v) CFG.Fullbright=v; if v then CFG.NightMode=false end; applyLighting() end})
+T_Visual:CreateToggle({Name="Night Mode", CurrentValue=CFG.NightMode, Flag="NightMode", Callback=function(v) CFG.NightMode=v; if v then CFG.Fullbright=false end; applyLighting() end})
+T_Visual:CreateToggle({Name="No Fog", CurrentValue=CFG.NoFog, Flag="NoFog", Callback=function(v) CFG.NoFog=v; applyLighting() end})
+T_Visual:CreateToggle({Name="No Grass", CurrentValue=CFG.NoGrass, Flag="NoGrass", Callback=function(v) CFG.NoGrass=v; applyNoGrass() end})
 
--- ════ Tab: Radar ════
-local T2=Win:CreateTab("Radar","radar")
-T2:CreateToggle({Name="Радар", CurrentValue=CFG.RadarOn, Flag="RadarOn", Callback=function(v) CFG.RadarOn=v end})
-T2:CreateSlider({Name="Размер", Range={100,280}, Increment=10, CurrentValue=CFG.RadarSize,
-    Flag="RadarSize", Callback=function(v) CFG.RadarSize=v end})
-T2:CreateSlider({Name="Дальность", Range={100,700}, Increment=25, Suffix="st",
-    CurrentValue=CFG.RadarRange, Flag="RadarRange", Callback=function(v) CFG.RadarRange=v end})
-T2:CreateDropdown({Name="Позиция", Options={"TopRight","TopLeft","BottomRight"},
-    CurrentOption={CFG.RadarPos}, Flag="RadarPos", Callback=function(v) CFG.RadarPos=v[1] end})
-
--- ════ Tab: Visual ════
-local T3=Win:CreateTab("Visual","sun")
-T3:CreateToggle({Name="Fullbright", CurrentValue=CFG.Fullbright, Flag="Fullbright",
-    Callback=function(v) CFG.Fullbright=v; if v then CFG.NightMode=false end; applyLighting() end})
-T3:CreateToggle({Name="Night Mode", CurrentValue=CFG.NightMode, Flag="NightMode",
-    Callback=function(v) CFG.NightMode=v; if v then CFG.Fullbright=false end; applyLighting() end})
-T3:CreateToggle({Name="No Fog",     CurrentValue=CFG.NoFog, Flag="NoFog", Callback=function(v) CFG.NoFog=v; applyLighting() end})
-T3:CreateToggle({Name="No Grass",   CurrentValue=CFG.NoGrass, Flag="NoGrass", Callback=function(v) CFG.NoGrass=v; applyNoGrass() end})
-
--- ════ Tab: Aimbot ════
-local T4=Win:CreateTab("Aimbot","crosshair")
-T4:CreateToggle({Name="Aimbot (ПКМ)",   CurrentValue=CFG.AimOn, Flag="AimOn",
-    Callback=function(v)
-        CFG.AimOn=v
-        if not v and fovObj then fovObj:Destroy(); fovObj=nil end
-    end})
-T4:CreateToggle({Name="FOV окружность", CurrentValue=CFG.ShowFOVCircle, Flag="ShowFOVCircle",
-    Callback=function(v)
-        CFG.ShowFOVCircle=v
-        if not v and fovObj then fovObj:Destroy(); fovObj=nil end
-    end})
-T4:CreateToggle({Name="Игроки", CurrentValue=CFG.AimPlayers, Flag="AimPlayers", Callback=function(v) CFG.AimPlayers=v end})
-T4:CreateToggle({Name="NPC",    CurrentValue=CFG.AimNPCs,    Flag="AimNPCs",    Callback=function(v) CFG.AimNPCs=v    end})
-T4:CreateToggle({Name="Упреждение", CurrentValue=CFG.AimPrediction, Flag="AimPrediction", Callback=function(v) CFG.AimPrediction=v end})
-T4:CreateSlider({Name="Скорость", Range={1,10}, Increment=1,
-    CurrentValue=math.max(1,math.floor(CFG.AimSpeed*20)), Flag="AimSpeed",
-    Callback=function(v) CFG.AimSpeed=v/20 end})
-T4:CreateSlider({Name="Плавность", Range={1,20}, Increment=1, CurrentValue=CFG.AimSmoothing,
-    Flag="AimSmoothing", Callback=function(v) CFG.AimSmoothing=v end})
-T4:CreateSlider({Name="FOV", Range={30,350}, Increment=5, CurrentValue=CFG.AimFOV,
-    Flag="AimFOV", Callback=function(v) CFG.AimFOV=v end})
-T4:CreateSlider({Name="Lock сек", Range={1,20}, Increment=1,
-    CurrentValue=math.floor(CFG.AimLockDuration*10), Flag="AimLockDuration",
-    Callback=function(v) CFG.AimLockDuration=v/10 end})
-T4:CreateDropdown({Name="Часть тела", Options={"Head","UpperTorso","Torso","HumanoidRootPart"},
-    CurrentOption={CFG.AimPart}, Flag="AimPart",
-    Callback=function(v) CFG.AimPart=v[1]; aimTarget=nil end})
-
--- ════ Tab: Main ════
-local T5=Win:CreateTab("Main","home")
-T5:CreateSection("Управление")
-T5:CreateButton({Name="Start",           Callback=function() StartHub() end})
-T5:CreateButton({Name="Stop",            Callback=function() StopHub() end})
-T5:CreateButton({Name="Обновить данные", Callback=function() buildPriceMap(); buildWeaponSet() end})
-T5:CreateButton({Name="Сбросить NPC кэш", Callback=function()
-    table.clear(NPCCache)
-end})
-
-T5:CreateSection("Инвентарь игрока")
-local invPlayerOptions={"— выбрать —"}
-for _,p in ipairs(Players:GetPlayers()) do
-    if p~=LP then invPlayerOptions[#invPlayerOptions+1]=p.Name end
-end
-local selectedInvPlayer=nil
-T5:CreateDropdown({Name="Игрок", Options=invPlayerOptions, CurrentOption={"— выбрать —"},
-    Flag="InvPlayer", Callback=function(v) selectedInvPlayer=Players:FindFirstChild(v[1]) end})
-T5:CreateButton({Name="Показать инвентарь", Callback=function() showInventory(selectedInvPlayer) end})
-
-T5:CreateSection("Инфо")
-T5:CreateLabel("OLLIE HUB v25.7-clean — Android/Delta build")
-T5:CreateLabel("Игроки — красный / NPC — зелёный")
-T5:CreateLabel("NPC: AiZones + Bots + NPCs + Entities + Enemies")
-T5:CreateLabel("     + Mobs + Characters + AI + Bandits + Guards")
-T5:CreateLabel("Скелет ESP: авто R6/R15, оранжевый")
-T5:CreateLabel("Toggle UI: K    Aimbot: ПКМ")
-T5:CreateLabel("Box: focalLength/dist  |  nameBg: от box.top")
+-- Tab: Main
+local T_Main = Win:CreateTab("Main", "home")
+T_Main:CreateSection("Control")
+T_Main:CreateButton({Name="Start", Callback=function() StartHub() end})
+T_Main:CreateButton({Name="Stop", Callback=function() StopHub() end})
+T_Main:CreateButton({Name="Refresh Price Map", Callback=function() end})
+T_Main:CreateSection("Info")
+T_Main:CreateLabel("OLLIE HUB v26.0 — Full Merge")
+T_Main:CreateLabel("ESP: Players & Hostile NPCs")
+T_Main:CreateLabel("Loot: Containers, Drops, Exits")
+T_Main:CreateLabel("Aimbot: RMB to lock")
 
 StartHub()
