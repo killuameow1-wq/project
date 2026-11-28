@@ -1,11 +1,20 @@
 -- ╔══════════════════════════════════════════════════════════════════╗
--- ║        OLLIE HUB v27.3  ·  Project Delta (Android/Delta)        ║
--- ║        ESP: box, distance, name, skeleton                       ║
--- ║  v27.3:                                                         ║
--- ║   • ПОЛНОСТЬЮ УДАЛЕН HP-бар (hpBg, hpFill, hpColor)             ║
--- ║   • Убран тумблер "HP бар" из GUI                               ║
--- ║   • Удалены CFG.ShowHP и CFG.HPBarW                             ║
--- ║  НЕ ТРОНУТО: лут, контейнеры, аим, радар, хитмаркер, скелет.   ║
+-- ║        OLLIE HUB v25.6  ·  Project Delta (Android)              ║
+-- ║        ESP: box, line, hp, distance, name, skeleton             ║
+-- ║        Игроки — КРАСНЫЙ, NPC/Боты — ЗЕЛЁНЫЙ                    ║
+-- ║        Line — обычный КРАСНЫЙ RGB(255,0,0)                      ║
+-- ║  v25.6 ИЗМЕНЕНИЯ (лут, контейнеры, дропы, выходы, квесты — НЕ ТРОНУТО):
+-- ║   • espRender: нет mutation NPCCache во время pairs-итерации    ║
+-- ║   •            dead-list копится → чистится после цикла         ║
+-- ║   • espDraw:   hide вместо espClear при выходе за дальность     ║
+-- ║                объекты Drawing reuse — нет пересоздания         ║
+-- ║   • espBoxAt:  VP-clip-aware: принимаем Z>0 корнеры вне VP     ║
+-- ║                (clamp к границе) для partial-screen персонажей   ║
+-- ║   • hpColor:   NaN-guard: MaxHealth==0 → ratio=0               ║
+-- ║   • skelDraw:  ранний выход если ShowSkeleton=false+уже скрыт   ║
+-- ║   • NPCCache:  dead-check до dist, мёртвые не попадают в кэш    ║
+-- ║   • updateNPCCache: не пересоздаёт живые записи если hrp.Parent ║
+-- ║   • espRender players: espHide вместо espClear за дальностью    ║
 -- ╚══════════════════════════════════════════════════════════════════╝
 
 local Players    = game:GetService("Players")
@@ -16,33 +25,21 @@ local UIS        = game:GetService("UserInputService")
 local RS         = game:GetService("ReplicatedStorage")
 local LP         = Players.LocalPlayer
 
-print("[OLLIE HUB v27.3] Android/Delta build loaded")
+print("[OLLIE HUB v25.6] Android/Delta build loaded")
 
--- ══════════════════════════════════════════════════════════
--- Drawing safe init
--- ══════════════════════════════════════════════════════════
-local D
-do
-    local ok, d = pcall(function() return Drawing end)
-    if ok and d then D = d
-    else warn("[OLLIE v27] Drawing API недоступен — ESP выключен"); return end
-end
+local D = Drawing
+if not D then warn("[OLLIE] Drawing API недоступен"); return end
 
-local FONT = 2
-pcall(function()
-    if Drawing.Fonts then
-        FONT = Drawing.Fonts.Plex or Drawing.Fonts.Monospace
-              or Drawing.Fonts.UI or 2
-    end
-end)
+local FONT = Drawing.Fonts
+    and (Drawing.Fonts.Plex or Drawing.Fonts.Monospace or Drawing.Fonts.UI)
+    or 2
 
 local CIRCLE_OK = pcall(function()
-    local c = D.new("Circle")
-    if c then c.Filled = true; c:Destroy() end
+    local c = D.new("Circle"); c.Filled = true; c:Destroy()
 end)
 
 -- ══════════════════════════════════════════════════════════
--- Категории контейнеров — НЕ ТРОНУТО
+-- Категории контейнеров (для лута) — НЕ ТРОНУТО
 -- ══════════════════════════════════════════════════════════
 local MILITARY_KEYS = {
     "Military","Weapon","Ammo","Gun","Rifle","Pistol","Army","Soldier","Tactical","Crate",
@@ -75,25 +72,30 @@ local CAT_COLOR = {
 }
 
 -- ══════════════════════════════════════════════════════════
--- Config — ShowHP и HPBarW удалены
+-- Config
 -- ══════════════════════════════════════════════════════════
 local CFG = {
     MaxDistPlayer   = 800,
     MaxDistNPC      = 800,
+    ShowPlayers     = true,
+    ShowNPCs        = true,
     ShowBoxes       = true,
+    ShowHP          = true,
     ShowName        = true,
     ShowDistance    = true,
+    ShowLines       = true,
     ShowSkeleton    = false,
 
     ColPlayer       = Color3.fromRGB(255,  60,  60),
     ColNPC          = Color3.fromRGB( 60, 255,  60),
     ColDistText     = Color3.fromRGB(220, 220, 220),
+    ColLine         = Color3.fromRGB(255,   0,   0),
     ColSkeleton     = Color3.fromRGB(255, 180,  60),
 
     BoxThick        = 2,
+    HPBarW          = 4,
     TextSize        = 13,
 
-    -- Loot
     LootMaxDist     = 300,
     MaxLootVisible  = 40,
     LootFadeStart   = 0.50,
@@ -136,7 +138,6 @@ local CFG = {
     RadarPos         = "TopRight",
     ColRadar         = Color3.fromRGB(  0, 220, 170),
 
-    -- Aimbot
     AimOn            = false,
     AimFOV           = 120,
     AimSpeed         = 0.14,
@@ -149,13 +150,9 @@ local CFG = {
     AimLockDuration  = 0.5,
     ShowFOVCircle    = true,
     ColFOV           = Color3.fromRGB(255, 255, 255),
-    AimSilent        = false,
-    AimMinHP         = 0,
-    AimRecheckHz     = 0.05,
-    AimTouchMode     = false,
 }
 
--- ── Price / Weapon maps ──────────────────────────────────
+-- ── Price / Weapon maps ────────────────────────────────────
 local PriceMap  = {}
 local WeaponSet = {}
 
@@ -196,7 +193,7 @@ local function w2s(world)
     return Vector2.new(sp.X, sp.Y), true
 end
 
--- ── Helpers ──────────────────────────────────────────────
+-- ── Helpers ───────────────────────────────────────────────
 local function distStu(pos)
     local hrp = LP.Character and LP.Character:FindFirstChild("HumanoidRootPart")
     if not hrp then return 99999 end
@@ -213,12 +210,6 @@ local function getScreenBottom()
     if not Cam then return Vector2.new() end
     local vp = Cam.ViewportSize
     return Vector2.new(vp.X * 0.5, vp.Y - 4)
-end
-
-local function getScreenCenter()
-    if not Cam then return Vector2.new() end
-    local vp = Cam.ViewportSize
-    return Vector2.new(vp.X * 0.5, vp.Y * 0.5)
 end
 
 local function getPos(o)
@@ -248,58 +239,34 @@ local function smoothStep(t)
 end
 
 -- ══════════════════════════════════════════════════════════
--- Drawing wrappers
+-- Drawing helpers
 -- ══════════════════════════════════════════════════════════
 local function mkText(txt, col, pos, sz, trans)
-    local ok, d = pcall(D.new, "Text")
-    if not ok or not d then return nil end
+    local d = D.new("Text")
     d.Text=safeStr(txt); d.Color=col; d.Size=sz or CFG.TextSize
     d.Center=true; d.Outline=true; d.OutlineColor=Color3.new(0,0,0)
-    d.Position=pos or Vector2.new(); d.Font=FONT
-    d.Transparency=trans or 0; d.Visible=true
+    d.Position=pos; d.Font=FONT; d.Transparency=trans or 0; d.Visible=true
     return {obj=d}
 end
 
 local function mkSquare(col, filled, thick, trans)
-    local ok, s = pcall(D.new, "Square")
-    if not ok or not s then return nil end
-    s.Color=col; s.Filled=filled or false
+    local s=D.new("Square"); s.Color=col; s.Filled=filled or false
     s.Visible=true; s.Thickness=thick or 1; s.Transparency=trans or 0
     return {obj=s}
 end
 
-local function mkBoxLines(col, thick, trans)
-    local t = {}
-    for i=1,4 do
-        local ok, l = pcall(D.new, "Line")
-        if ok and l then
-            l.Color = col; l.Thickness = thick or 2
-            l.Transparency = trans or 0; l.Visible = true
-            t[i] = {obj = l}
-        else
-            t[i] = nil
-        end
-    end
-    return t
-end
-
 local function mkLine(col, thick, trans)
-    local ok, l = pcall(D.new, "Line")
-    if not ok or not l then return nil end
-    l.Color=col; l.Thickness=thick or 1
+    local l=D.new("Line"); l.Color=col; l.Thickness=thick or 1
     l.Transparency=trans or 0; l.Visible=true; return {obj=l}
 end
 
 local function mkCircle(col, radius, filled, trans)
     if not CIRCLE_OK then
-        local ok, s = pcall(D.new, "Square")
-        if not ok or not s then return nil end
-        s.Color=col; s.Filled=true
+        local s = D.new("Square"); s.Color=col; s.Filled=true
         s.Transparency=trans or 0.85; s.Visible=true
         return {obj=s, isSq=true}
     end
-    local ok, c = pcall(D.new, "Circle")
-    if not ok or not c then return nil end
+    local c = D.new("Circle")
     c.Color=col; c.Filled=filled ~= false; c.NumSides=16
     c.Radius=radius or 5; c.Transparency=trans or 0.85; c.Visible=true
     return {obj=c, isSq=false}
@@ -340,88 +307,80 @@ local function setLine(e, fr, to, col, trans)
 end
 
 -- ══════════════════════════════════════════════════════════
--- espBoxAt
+-- v25.6: espBoxAt — VP-clip-aware
+-- Корнеры за камерой (Z<=0) пропускаются.
+-- Корнеры с Z>0 но вне VP — clamped к границе VP,
+-- чтобы partial-screen персонаж давал корректный box,
+-- а не fallback 40×60 HRP-прямоугольник.
+-- Полностью за экраном → HRP fallback, как раньше.
 -- ══════════════════════════════════════════════════════════
 local function espBoxAt(char)
-    if not char or not char.Parent or not Cam then return nil end
+    if not char or not char.Parent then return nil end
+    if not Cam then return nil end
+
+    local minX, maxX, minY, maxY = math.huge, -math.huge, math.huge, -math.huge
+    local anyValid = false
     local vp = Cam.ViewportSize
 
-    local head = char:FindFirstChild("Head")
-    local hrp  = char:FindFirstChild("HumanoidRootPart")
-        or char:FindFirstChild("UpperTorso")
-        or char:FindFirstChild("Torso")
-    if not hrp then return nil end
-
-    local topPos
-    if head then
-        topPos = head.Position + Vector3.new(0, head.Size.Y * 0.5 + 0.15, 0)
-    else
-        local ok, cf, size = pcall(function() return char:GetBoundingBox() end)
-        if ok and cf and size then
-            topPos = cf.Position + Vector3.new(0, size.Y * 0.5, 0)
-        else
-            topPos = hrp.Position + Vector3.new(0, 3.2, 0)
+    for _, bp in ipairs(char:GetDescendants()) do
+        if bp:IsA("BasePart") and bp.Transparency < 0.95 then
+            local cf  = bp.CFrame
+            local hs  = bp.Size * 0.5
+            local corners = {
+                cf * Vector3.new( hs.X,  hs.Y,  hs.Z),
+                cf * Vector3.new(-hs.X,  hs.Y,  hs.Z),
+                cf * Vector3.new( hs.X, -hs.Y,  hs.Z),
+                cf * Vector3.new(-hs.X, -hs.Y,  hs.Z),
+                cf * Vector3.new( hs.X,  hs.Y, -hs.Z),
+                cf * Vector3.new(-hs.X,  hs.Y, -hs.Z),
+                cf * Vector3.new( hs.X, -hs.Y, -hs.Z),
+                cf * Vector3.new(-hs.X, -hs.Y, -hs.Z),
+            }
+            for _, corner in ipairs(corners) do
+                local sp = Cam:WorldToViewportPoint(corner)
+                -- v25.6: Z>0 = перед камерой. Clamp к VP вместо отброса —
+                -- сохраняем вклад в bounding box для partial-screen случаев.
+                if sp.Z > 0 then
+                    local cx = math.clamp(sp.X, 0, vp.X)
+                    local cy = math.clamp(sp.Y, 0, vp.Y)
+                    if cx < minX then minX = cx end
+                    if cx > maxX then maxX = cx end
+                    if cy < minY then minY = cy end
+                    if cy > maxY then maxY = cy end
+                    anyValid = true
+                end
+            end
         end
     end
 
-    local legL = char:FindFirstChild("LeftFoot")
-        or char:FindFirstChild("LeftLeg")
-        or char:FindFirstChild("LeftLowerLeg")
-        or char:FindFirstChild("Left Leg")
-        or char:FindFirstChild("LeftUpperLeg")
-    local legR = char:FindFirstChild("RightFoot")
-        or char:FindFirstChild("RightLeg")
-        or char:FindFirstChild("RightLowerLeg")
-        or char:FindFirstChild("Right Leg")
-        or char:FindFirstChild("RightUpperLeg")
-
-    local botPos
-    if legL and legR then
-        local ly = math.min(legL.Position.Y, legR.Position.Y) - 0.2
-        botPos = Vector3.new(hrp.Position.X, ly, hrp.Position.Z)
-    elseif legL then
-        botPos = legL.Position - Vector3.new(0, 0.2, 0)
-    elseif legR then
-        botPos = legR.Position - Vector3.new(0, 0.2, 0)
-    else
-        local ok, cf, size = pcall(function() return char:GetBoundingBox() end)
-        if ok and cf and size then
-            botPos = cf.Position - Vector3.new(0, size.Y * 0.5, 0)
-        else
-            botPos = hrp.Position - Vector3.new(0, 3.0, 0)
-        end
+    -- Fallback: HRP на экране, но все BasePart скрыты/прозрачны
+    if not anyValid then
+        local hrp = char:FindFirstChild("HumanoidRootPart")
+        if not hrp then return nil end
+        local sp = Cam:WorldToViewportPoint(hrp.Position)
+        if sp.Z <= 0 then return nil end
+        local px = math.clamp(sp.X, 0, vp.X)
+        local py = math.clamp(sp.Y, 0, vp.Y)
+        -- Отброс если HRP за экраном больше чем на 60px (artефакт)
+        if sp.X < -60 or sp.X > vp.X+60 or sp.Y < -60 or sp.Y > vp.Y+60 then return nil end
+        minX, maxX, minY, maxY = px-20, px+20, py-30, py+30
     end
 
-    local spTop = Cam:WorldToViewportPoint(topPos)
-    local spBot = Cam:WorldToViewportPoint(botPos)
-    if spTop.Z <= 0 then return nil end
+    local w = maxX - minX
+    local h = maxY - minY
+    if w < 2 or h < 2 then return nil end
 
-    local topY, botY = spTop.Y, spBot.Y
-    if spBot.Z <= 0 then botY = vp.Y - 4 end
-    topY = math.clamp(topY, 0, vp.Y)
-    botY = math.clamp(botY, 0, vp.Y)
+    -- Если box целиком за экраном после clamp — не рендерим
+    if maxX <= 0 or minX >= vp.X or maxY <= 0 or minY >= vp.Y then return nil end
 
-    local h = botY - topY
-    if h < 6 then return nil end
-    local w = math.max(h * 0.5, 12)
-
-    local refPart = head or hrp
-    local spRef = Cam:WorldToViewportPoint(refPart.Position)
-    local cx = spRef.X
-
-    return {
-        x   = cx - w * 0.5,
-        y   = topY,
-        w   = w,
-        h   = h,
-        cx  = cx,
-        top = topY,
-        bot = botY,
-    }
+    local cx = (minX + maxX) * 0.5
+    return { x=minX, y=minY, w=w, h=h, cx=cx, top=minY, bot=maxY }
 end
 
 -- ══════════════════════════════════════════════════════════
--- Skeleton ESP
+-- v25.6: Skeleton ESP
+-- Ранний выход если ShowSkeleton=false и линии уже скрыты
+-- (флаг skelHidden в записи — не вызываем hide() каждый кадр)
 -- ══════════════════════════════════════════════════════════
 local SKEL_R15 = {
     {"Head",          "UpperTorso"},
@@ -460,24 +419,14 @@ end
 local function skelHide(key)
     local d = SkelLines[key]
     if not d then return end
+    if d.hidden then return end  -- v25.6: уже скрыто — не трогаем
     for _, l in ipairs(d.lines) do hide(l) end
+    d.hidden = true
 end
 
 local function getSkelPairs(char)
     if char:FindFirstChild("UpperTorso") then return SKEL_R15 end
     return SKEL_R6
-end
-
-local function findPartDeep(char, name)
-    local p = char:FindFirstChild(name)
-    if p then return p end
-    for _, child in ipairs(char:GetChildren()) do
-        if child:IsA("Model") or child:IsA("Folder") then
-            local pp = child:FindFirstChild(name)
-            if pp then return pp end
-        end
-    end
-    return nil
 end
 
 local function skelDraw(key, char, col)
@@ -492,7 +441,7 @@ local function skelDraw(key, char, col)
         for _ = 1, n do
             lines[#lines+1] = mkLine(col, 1, 0)
         end
-        SkelLines[key] = {lines=lines, n=n}
+        SkelLines[key] = {lines=lines, n=n, hidden=false}
     end
 
     local d = SkelLines[key]
@@ -502,12 +451,13 @@ local function skelDraw(key, char, col)
         for _ = 1, n do lines[#lines+1] = mkLine(col, 1, 0) end
         d.lines = lines; d.n = n
     end
+    d.hidden = false  -- будем рисовать — сбрасываем флаг
 
     for idx, pair in ipairs(pairs_tbl) do
-        local partA = findPartDeep(char, pair[1])
-        local partB = findPartDeep(char, pair[2])
+        local partA = char:FindFirstChild(pair[1])
+        local partB = char:FindFirstChild(pair[2])
         local line  = d.lines[idx]
-        if partA and partB and line then
+        if partA and partB then
             local spA, okA = w2s(partA.Position)
             local spB, okB = w2s(partB.Position)
             if okA and okB then
@@ -522,76 +472,73 @@ local function skelDraw(key, char, col)
 end
 
 -- ══════════════════════════════════════════════════════════
--- ESP DATA / DRAW / RENDER
+-- ESP v25.6
 -- ══════════════════════════════════════════════════════════
 local ESPData = {}
 local NPCCache = {}
 
 local function espClear(key)
     local d = ESPData[key]; if not d then return end
-    if type(d.box) == "table" then
-        for _, l in ipairs(d.box) do kill(l) end
-    else
-        kill(d.box)
-    end
-    kill(d.name); kill(d.dist)
-    -- HP-бар удален
+    kill(d.box); kill(d.name); kill(d.dist)
+    kill(d.hpBg); kill(d.hpFill); kill(d.line)
     ESPData[key] = nil
     skelClear(key)
 end
 
-local function espHide(key)
+-- v25.6: hide без уничтожения объектов — reuse при возврате в зону
+local function espHideKey(key)
     local d = ESPData[key]; if not d then return end
-    if type(d.box) == "table" then
-        for _, l in ipairs(d.box) do hide(l) end
-    else
-        hide(d.box)
-    end
-    hide(d.name); hide(d.dist)
-    -- HP-бар удален
+    hide(d.box); hide(d.name); hide(d.dist)
+    hide(d.hpBg); hide(d.hpFill); hide(d.line)
     skelHide(key)
 end
 
--- hpColor удалена
+-- v25.6: NaN-guard: MaxHealth==0 или NaN → ratio=0
+local function safeRatio(hum)
+    local mx = hum.MaxHealth
+    if not mx or mx ~= mx or mx <= 0 then return 0 end
+    local r = hum.Health / mx
+    if r ~= r then return 0 end  -- NaN check
+    return math.clamp(r, 0, 1)
+end
+
+local function hpColor(ratio)
+    if ratio > 0.5 then
+        local t = (1 - ratio) * 2
+        return Color3.fromRGB(math.round(t * 255), 255, 0)
+    else
+        local t = ratio * 2
+        return Color3.fromRGB(255, math.round(t * 255), 0)
+    end
+end
 
 local function espDraw(key, char, hum, dist, color, displayName)
-    if not char or not char.Parent or not hum or not hum.Parent then
-        espClear(key); return
-    end
-    if hum.Health <= 0 then espClear(key); return end
+    -- dead/invalid guard
+    if not char or not char.Parent then espClear(key); return end
+    if not hum or not hum.Parent or hum.Health <= 0 then espClear(key); return end
 
     local box = espBoxAt(char)
+    if not box then espHideKey(key); return end
 
+    -- Аллоцируем объекты Drawing один раз
     if not ESPData[key] then
         ESPData[key] = {
-            box    = mkBoxLines(color, CFG.BoxThick, 0),
+            box    = mkSquare(color, false, CFG.BoxThick, 0),
             name   = mkText("", color, Vector2.new(), CFG.TextSize, 0),
             dist   = mkText("", CFG.ColDistText, Vector2.new(), CFG.TextSize, 0),
-            -- HP-бар удален
+            hpBg   = mkSquare(Color3.new(0,0,0), true, 1, 0.5),
+            hpFill = mkSquare(Color3.fromRGB(255,255,0), true, 1, 0),
+            line   = mkLine(CFG.ColLine, 2, 0),
         }
     end
     local d = ESPData[key]
-    if not d.box or #d.box < 4 then return end
-
-    if not box then
-        espHide(key)
-        return
-    end
 
     local name = displayName or tostring(char.Name or "?")
     name = name:sub(1, 24)
 
-    if CFG.ShowBoxes and type(d.box) == "table" and #d.box == 4 then
-        local x, y, w, h = box.x-1, box.y-1, box.w+2, box.h+2
-        setLine(d.box[1], Vector2.new(x, y),     Vector2.new(x+w, y),     color, 0)
-        setLine(d.box[2], Vector2.new(x, y+h),   Vector2.new(x+w, y+h),   color, 0)
-        setLine(d.box[3], Vector2.new(x, y),     Vector2.new(x, y+h),     color, 0)
-        setLine(d.box[4], Vector2.new(x+w, y),   Vector2.new(x+w, y+h),   color, 0)
-    elseif type(d.box) == "table" then
-        for _, l in ipairs(d.box) do hide(l) end
-    else
-        hide(d.box)
-    end
+    if CFG.ShowBoxes then
+        setBox(d.box, box.x-1, box.y-1, box.w+2, box.h+2, color, 0)
+    else hide(d.box) end
 
     if CFG.ShowName then
         setT(d.name, name, color, Vector2.new(box.cx, box.y - 16), CFG.TextSize, 0)
@@ -601,64 +548,103 @@ local function espDraw(key, char, hum, dist, color, displayName)
         setT(d.dist, dist.."st", CFG.ColDistText, Vector2.new(box.cx, box.bot + 4), CFG.TextSize, 0)
     else hide(d.dist) end
 
-    -- Блок HP-бара полностью удален
+    if CFG.ShowHP then
+        local ratio = safeRatio(hum)
+        local hpX = box.x - CFG.HPBarW - 3
+        setBox(d.hpBg, hpX, box.y, CFG.HPBarW, box.h, Color3.new(0,0,0), 0.5)
+        if ratio > 0.01 then
+            local fh = box.h * ratio
+            local fy = box.y + box.h - fh
+            setBox(d.hpFill, hpX, fy, CFG.HPBarW, fh, hpColor(ratio), 0)
+        else
+            hide(d.hpFill)
+        end
+    else
+        hide(d.hpBg); hide(d.hpFill)
+    end
+
+    if CFG.ShowLines then
+        local sb = getScreenBottom()
+        setLine(d.line, sb, Vector2.new(box.cx, box.bot), CFG.ColLine, 0)
+    else hide(d.line) end
 
     skelDraw(key, char, color)
 end
 
+-- ══════════════════════════════════════════════════════════
+-- v25.6: espRender
+-- Игроки: espHideKey за дальностью (не espClear) — reuse Drawing
+-- NPC: dead-list после pairs-цикла — нет mutation во время итерации
+-- ══════════════════════════════════════════════════════════
 local function espRender()
     if not Cam then return end
     local seen = {}
 
-    for _, p in ipairs(Players:GetPlayers()) do
-        if p == LP then continue end
-        if not p.Parent then espClear(p); continue end
-        local char = p.Character
-        local hum  = char and char:FindFirstChildOfClass("Humanoid")
-        local hrp  = char and char:FindFirstChild("HumanoidRootPart")
-        if hum and hrp and hum.Health > 0 and char.Parent then
-            local d = distM(hrp.Position)
-            if d <= CFG.MaxDistPlayer then
-                seen[p] = true
-                local pname = p.DisplayName ~= "" and p.DisplayName or p.Name
-                espDraw(p, char, hum, d, CFG.ColPlayer, pname)
+    -- ── Игроки ──────────────────────────────────────────
+    if CFG.ShowPlayers then
+        for _, p in ipairs(Players:GetPlayers()) do
+            if p == LP then continue end
+            if not p.Parent then espClear(p); continue end
+            local char = p.Character
+            local hum  = char and char:FindFirstChildOfClass("Humanoid")
+            local hrp  = char and char:FindFirstChild("HumanoidRootPart")
+            if hum and hrp and hum.Health > 0 and char.Parent then
+                local d = distM(hrp.Position)
+                if d <= CFG.MaxDistPlayer then
+                    seen[p] = true
+                    local pname = p.DisplayName ~= "" and p.DisplayName or p.Name
+                    espDraw(p, char, hum, d, CFG.ColPlayer, pname)
+                else
+                    -- v25.6: hide вместо clear — объекты живут, reuse
+                    espHideKey(p)
+                end
             else
                 espClear(p)
             end
-        else
-            espClear(p)
         end
     end
 
-    for m, data in pairs(NPCCache) do
-        if not m or not m.Parent
-            or not data.hum or not data.hum.Parent
-            or not data.hrp or not data.hrp.Parent then
-            espClear(m)
-            NPCCache[m] = nil
-            continue
+    -- ── NPC ─────────────────────────────────────────────
+    if CFG.ShowNPCs and NPCCache then
+        -- v25.6: накапливаем ключи для удаления — нет mutation в pairs
+        local toRemove = nil
+
+        for m, data in pairs(NPCCache) do
+            -- dead/invalid check до dist
+            if not m.Parent or not data.hum or not data.hum.Parent
+                or data.hum.Health <= 0 then
+                if not toRemove then toRemove = {} end
+                toRemove[#toRemove+1] = m
+            else
+                local d = data.hrp and data.hrp.Parent
+                    and distM(data.hrp.Position) or 99999
+                data.dist = d
+                if d <= CFG.MaxDistNPC then
+                    seen[m] = true
+                    espDraw(m, m, data.hum, d, CFG.ColNPC, data.displayName)
+                else
+                    espHideKey(m)
+                end
+            end
         end
-        if data.hum.Health <= 0 then
-            espClear(m)
-            NPCCache[m] = nil
-            continue
-        end
-        data.dist = distM(data.hrp.Position)
-        if data.dist <= CFG.MaxDistNPC then
-            seen[m] = true
-            espDraw(m, m, data.hum, data.dist, CFG.ColNPC, data.displayName)
-        else
-            espClear(m)
+
+        -- Чистим мёртвых после цикла
+        if toRemove then
+            for _, m in ipairs(toRemove) do
+                espClear(m)
+                NPCCache[m] = nil
+            end
         end
     end
 
+    -- Уничтожаем Drawing для объектов которых нет ни в игроках ни в NPC
     for key in pairs(ESPData) do
         if not seen[key] then espClear(key) end
     end
 end
 
 -- ══════════════════════════════════════════════════════════
--- Weapon lookup
+-- Weapon lookup — НЕ ТРОНУТО
 -- ══════════════════════════════════════════════════════════
 local WCache={}; local W_TTL=1.2
 local wCacheLastClean=0; local W_CLEAN_INT=30
@@ -696,26 +682,14 @@ local function getWeapon(player)
 end
 
 -- ══════════════════════════════════════════════════════════
--- NPC cache
+-- v25.6: NPC cache
+-- updateNPCCache: не пересоздаёт живые записи если hrp.Parent
+-- tryAdd: dead-check (Health>0) до добавления в кэш
 -- ══════════════════════════════════════════════════════════
 local NPC_ROOTS = {
     "Bots","NPCs","Entities","Enemies","Mobs",
-    "Characters","AI","Bandits","Guards","Zombies","Raiders",
+    "Characters","AI","Bandits","Guards",
 }
-
-local NPC_NAME_HINTS = {
-    "bot","npc","bandit","guard","zombie","raider","mob","enemy",
-    "ai","soldier","stalker","scav","entity",
-}
-
-local function looksLikeNPC(m)
-    if not m:IsA("Model") then return false end
-    local lo = m.Name:lower()
-    for _, h in ipairs(NPC_NAME_HINTS) do
-        if lo:find(h) then return true end
-    end
-    return false
-end
 
 local function buildPlayerCharSet()
     local set = {}
@@ -727,34 +701,38 @@ end
 
 local function getNPCDisplayName(m)
     local dn = m:GetAttribute("DisplayName")
-    if dn and type(dn)=="string" and dn~="" then return dn end
+    if dn and type(dn)=="string" and dn~="" then return dn:sub(1,24) end
     local an = m:GetAttribute("Name")
-    if an and type(an)=="string" and an~="" then return an end
-    local lbl = m:FindFirstChildWhichIsA("BillboardGui", true)
-    if lbl then
-        local tl = lbl:FindFirstChildWhichIsA("TextLabel")
-        if tl and tl.Text ~= "" then return tl.Text end
-    end
+    if an and type(an)=="string" and an~="" then return an:sub(1,24) end
     local base = m.Name:gsub("_%d+$","")
-    return base ~= "" and base or "Bot"
+    return (base ~= "" and base or "Bot"):sub(1,24)
 end
 
 local function updateNPCCache()
-    table.clear(NPCCache)
-
     local playerChars = buildPlayerCharSet()
+
+    -- v25.6: помечаем все записи как "не найдено" — переиспользуем живые
+    local stillSeen = {}
 
     local function tryAdd(m)
         if not m or not m:IsA("Model") then return end
-        if NPCCache[m] then return end
         if m == LP.Character then return end
         if playerChars[m] then return end
+
         local hum = m:FindFirstChildOfClass("Humanoid")
         local hrp = m:FindFirstChild("HumanoidRootPart")
-        if not hrp then
-            hrp = m:FindFirstChildWhichIsA("BasePart", true)
-        end
-        if hum and hrp and hum.Health > 0 then
+
+        -- v25.6: dead-check до добавления
+        if not hum or not hrp or hum.Health <= 0 then return end
+
+        stillSeen[m] = true
+
+        if NPCCache[m] then
+            -- обновляем только живые поля, не пересоздаём
+            NPCCache[m].hrp = hrp
+            NPCCache[m].hum = hum
+            -- displayName не меняется в игре
+        else
             NPCCache[m] = {
                 hrp         = hrp,
                 hum         = hum,
@@ -788,29 +766,24 @@ local function updateNPCCache()
         end
     end
 
-    for _, obj in ipairs(Workspace:GetChildren()) do
-        if obj:IsA("Folder") or obj:IsA("Model") then
-            local nm = obj.Name
-            local skip = false
-            for _, rn in ipairs(NPC_ROOTS) do
-                if nm == rn then skip = true; break end
-            end
-            if not skip and nm ~= "AiZones" then
-                for _, m in ipairs(obj:GetChildren()) do
-                    if m:IsA("Model") then
-                        local hum2 = m:FindFirstChildOfClass("Humanoid")
-                        if hum2 and not playerChars[m] and m ~= LP.Character then
-                            tryAdd(m)
-                        end
-                    end
-                end
-            end
+    -- Удаляем записи которые пропали из мира (despawn, смерть)
+    local gone = nil
+    for m in pairs(NPCCache) do
+        if not stillSeen[m] then
+            if not gone then gone = {} end
+            gone[#gone+1] = m
+        end
+    end
+    if gone then
+        for _, m in ipairs(gone) do
+            espClear(m)
+            NPCCache[m] = nil
         end
     end
 end
 
 -- ══════════════════════════════════════════════════════════
--- Loot cache + watch
+-- Loot cache + watch — НЕ ТРОНУТО
 -- ══════════════════════════════════════════════════════════
 local LootCache={}
 local LootDraw={}
@@ -1046,7 +1019,7 @@ local function updateLootCache()
 end
 
 -- ══════════════════════════════════════════════════════════
--- Loot drawing
+-- Loot drawing — НЕ ТРОНУТО
 -- ══════════════════════════════════════════════════════════
 local _sortBuf={}
 local _sortN=0
@@ -1115,7 +1088,7 @@ local function drawLootLayer()
 end
 
 -- ══════════════════════════════════════════════════════════
--- Hitmarker
+-- Hitmarker — O(1) swap-with-last pool
 -- ══════════════════════════════════════════════════════════
 local HM_LINES={}; local HM_POOL={}
 
@@ -1198,7 +1171,7 @@ local function connectHitEvent()
 end
 
 -- ══════════════════════════════════════════════════════════
--- Radar
+-- Radar — indexed blip reset
 -- ══════════════════════════════════════════════════════════
 local RadObjs={}; local Blips={}; local BlipN=0
 
@@ -1279,15 +1252,19 @@ local function drawRadar()
         if CIRCLE_OK then dot.Radius=(dotR or 3) else dot.Size=Vector2.new((dotR or 3)*2,(dotR or 3)*2) end
         dot.Visible=true
     end
-    for _,p in ipairs(Players:GetPlayers()) do
-        if p~=LP then
-            local c2=p.Character; local rr=c2 and c2:FindFirstChild("HumanoidRootPart")
-            if rr then plot(rr.Position,CFG.ColPlayer,4,true) end
+    if CFG.ShowPlayers then
+        for _,p in ipairs(Players:GetPlayers()) do
+            if p~=LP then
+                local c2=p.Character; local rr=c2 and c2:FindFirstChild("HumanoidRootPart")
+                if rr then plot(rr.Position,CFG.ColPlayer,4,true) end
+            end
         end
     end
-    for _,data in pairs(NPCCache) do
-        if data.hrp and data.hrp.Parent then
-            plot(data.hrp.Position,CFG.ColNPC,3,true)
+    if CFG.ShowNPCs then
+        for _,data in pairs(NPCCache) do
+            if data.hrp and data.hrp.Parent then
+                plot(data.hrp.Position,CFG.ColNPC,3,true)
+            end
         end
     end
     if CFG.ShowContainers then
@@ -1303,7 +1280,7 @@ local function drawRadar()
 end
 
 -- ══════════════════════════════════════════════════════════
--- Lighting / No Grass
+-- Lighting / No Grass — НЕ ТРОНУТО
 -- ══════════════════════════════════════════════════════════
 local origL={
     Brightness=Lighting.Brightness, FogEnd=Lighting.FogEnd,
@@ -1328,7 +1305,7 @@ local function applyNoGrass()
 end
 
 -- ══════════════════════════════════════════════════════════
--- Inventory Viewer
+-- Inventory Viewer — НЕ ТРОНУТО
 -- ══════════════════════════════════════════════════════════
 local InvGui=nil
 local function showInventory(player)
@@ -1390,18 +1367,13 @@ local function showInventory(player)
 end
 
 -- ══════════════════════════════════════════════════════════
--- Aimbot
+-- Aimbot — Velocity fallback, FOV object lifetime fix
 -- ══════════════════════════════════════════════════════════
-local aimTarget    = nil
-local aimLockUntil = 0
-local fovObj       = nil
-local prevTargetHP = nil
-local lastRetarget = 0
+local aimTarget=nil; local aimLockUntil=0; local fovObj=nil; local prevTargetHP=nil
 
 local function updateFOV()
     if not (CFG.ShowFOVCircle and CFG.AimOn) then
-        if fovObj then pcall(function() fovObj:Destroy() end); fovObj=nil end
-        return
+        if fovObj then fovObj:Destroy(); fovObj=nil end; return
     end
     if not Cam then return end
     if not fovObj then
@@ -1413,13 +1385,7 @@ local function updateFOV()
 end
 
 local function getAimPart(char)
-    local target = char:FindFirstChild(CFG.AimPart)
-        or char:FindFirstChild("Head")
-        or char:FindFirstChild("UpperTorso")
-        or char:FindFirstChild("Torso")
-        or char:FindFirstChild("HumanoidRootPart")
-    if target then return target end
-    return char:FindFirstChildWhichIsA("BasePart", true)
+    return char:FindFirstChild(CFG.AimPart) or char:FindFirstChild("Head") or char:FindFirstChild("HumanoidRootPart")
 end
 
 local function getPartVelocity(part)
@@ -1436,197 +1402,123 @@ local function getPredictedPos(part)
     return part.Position + vel * CFG.AimPredictMult
 end
 
-local function isTargetValid(part)
-    if not part or not part.Parent then return false end
-    local char = part.Parent
-    if not char or not char.Parent then return false end
-    local hum = char:FindFirstChildOfClass("Humanoid")
-    if not hum or not hum.Parent then return false end
-    if hum.Health <= 0 then return false end
-    if CFG.AimMinHP > 0 and hum.Health < CFG.AimMinHP then return false end
-    return true
-end
-
 local function findTarget()
     if not Cam then return nil end
-    local sc = getScreenCenter()
-    local best, bd = nil, math.huge
-
-    local function check(char)
-        if not char or not char.Parent then return end
-        local hum = char:FindFirstChildOfClass("Humanoid")
-        if not hum or hum.Health <= 0 then return end
-        if CFG.AimMinHP > 0 and hum.Health < CFG.AimMinHP then return end
-        local part = getAimPart(char)
-        if not part then return end
-        local predictedPos = getPredictedPos(part)
-        local sp, on = w2s(predictedPos)
-        if not on then return end
-        local d = (sp - sc).Magnitude
-        if d < CFG.AimFOV and d < bd then
-            best = part; bd = d
-        end
+    local vp=Cam.ViewportSize; local sc=Vector2.new(vp.X*.5,vp.Y*.5)
+    local best,bd=nil,math.huge
+    local function check(char,hum)
+        if not hum or hum.Health<=0 then return end
+        local part=getAimPart(char); if not part then return end
+        local sp,on=w2s(getPredictedPos(part)); if not on then return end
+        local d=(sp-sc).Magnitude
+        if d<CFG.AimFOV and d<bd then best,bd=part,d end
     end
-
     if CFG.AimPlayers then
-        for _, p in ipairs(Players:GetPlayers()) do
-            if p == LP then continue end
-            if p.Character then check(p.Character) end
+        for _,p in ipairs(Players:GetPlayers()) do
+            if p==LP then continue end
+            local char=p.Character
+            if char then check(char,char:FindFirstChildOfClass("Humanoid")) end
         end
     end
     if CFG.AimNPCs then
-        for m, data in pairs(NPCCache) do
-            if data.hum and data.hum.Health > 0 then check(m) end
-        end
+        for m,data in pairs(NPCCache) do check(m,data.hum) end
     end
     return best
 end
 
-local function safeCamWrite(newCF)
-    if not Cam then return end
-    if Cam.CameraType ~= Enum.CameraType.Custom
-        and Cam.CameraType ~= Enum.CameraType.Scriptable then
-        return
-    end
-    pcall(function() Cam.CFrame = newCF end)
-end
-
 local function updateAim()
     updateFOV()
-    if not CFG.AimOn or not Cam then
-        aimTarget = nil; prevTargetHP = nil; return
-    end
-
-    local now = tick()
-
-    local pressed
-    if CFG.AimTouchMode then
-        pressed = true
-    else
-        pressed = UIS:IsMouseButtonPressed(Enum.UserInputType.MouseButton2)
-    end
-
+    if not CFG.AimOn or not Cam then aimTarget=nil; prevTargetHP=nil; return end
+    local now=tick()
+    local pressed=UIS:IsMouseButtonPressed(Enum.UserInputType.MouseButton2)
     if pressed then
-        if not aimTarget or not isTargetValid(aimTarget)
-            or (now - lastRetarget) >= CFG.AimRecheckHz then
-            aimTarget = findTarget()
-            lastRetarget = now
-            prevTargetHP = nil
-            if aimTarget then aimLockUntil = now + CFG.AimLockDuration end
+        if not aimTarget or not aimTarget.Parent then
+            aimTarget=findTarget(); aimLockUntil=aimTarget and (now+CFG.AimLockDuration) or 0; prevTargetHP=nil
         end
-
-        if aimTarget and isTargetValid(aimTarget) then
-            local hum = aimTarget.Parent:FindFirstChildOfClass("Humanoid")
+        if aimTarget then
+            local hum=aimTarget.Parent and aimTarget.Parent:FindFirstChildOfClass("Humanoid")
             if hum then
-                local hp = hum.Health
-                if prevTargetHP and hp < prevTargetHP then
-                    if CFG.ShowHitmarker then spawnHitmarker() end
-                    playHitsound()
+                local hp=hum.Health
+                if prevTargetHP and hp<prevTargetHP then
+                    if CFG.ShowHitmarker then spawnHitmarker() end; playHitsound()
                 end
-                prevTargetHP = hp
+                prevTargetHP=hp
             end
-
-            local targetPos = getPredictedPos(aimTarget)
-            local camPos    = Cam.CFrame.Position
-            local dir       = (targetPos - camPos).Unit
-
-            if CFG.AimSilent then
-                local newCF = CFrame.lookAt(camPos, camPos + dir)
-                safeCamWrite(newCF)
-            else
-                local lerpFactor = math.clamp(
-                    CFG.AimSpeed / math.max(CFG.AimSmoothing * 0.05, 0.001),
-                    0.01, 1.0
-                )
-                lerpFactor = smoothStep(lerpFactor)
-                local currentLook = Cam.CFrame.LookVector
-                local newLook = currentLook:Lerp(dir, lerpFactor)
-                if newLook.Magnitude > 0.001 then
-                    local newCF = CFrame.lookAt(camPos, camPos + newLook)
-                    safeCamWrite(newCF)
-                end
-            end
-            aimLockUntil = now + CFG.AimLockDuration
+            local targetPos=getPredictedPos(aimTarget)
+            local dir=(targetPos-Cam.CFrame.Position).Unit
+            local rawSpeed=CFG.AimSpeed/math.max(CFG.AimSmoothing*0.1,0.01)
+            local t_=smoothStep(rawSpeed)
+            local nl=Cam.CFrame.LookVector:Lerp(dir,t_)
+            Cam.CFrame=CFrame.lookAt(Cam.CFrame.Position,Cam.CFrame.Position+nl)
+            aimLockUntil=now+CFG.AimLockDuration
         end
     else
-        if now > aimLockUntil then
-            aimTarget = nil; prevTargetHP = nil
-        end
+        if now>aimLockUntil then aimTarget=nil; prevTargetHP=nil end
     end
 end
 
 -- ══════════════════════════════════════════════════════════
--- Render loop
+-- Render loop — Heartbeat primary (Delta Android)
 -- ══════════════════════════════════════════════════════════
-local lastLoot   = 0; local LOOT_INT    = 0.5
-local lastNPCUpd = 0; local NPC_UPD_INT = 0.8
-local conn = nil
+local lastLoot=0; local LOOT_INT=0.5; local conn=nil
+local NPC_UPD_INT=0.8; local lastNPCUpd=0
 
 local function renderFrame()
     refreshCam(); if not Cam then return end
-    local now = tick()
+    local now=tick()
 
-    if now - lastNPCUpd >= NPC_UPD_INT then
+    if now-lastNPCUpd >= NPC_UPD_INT then
         lastNPCUpd = now
         pcall(updateNPCCache)
     end
 
     local ok, err = pcall(espRender)
-    if not ok then warn("[ESP v27 ERR]", tostring(err)) end
+    if not ok then warn("[ESP ERR]", tostring(err)) end
 
-    if now - lastLoot >= LOOT_INT then
-        lastLoot = now
+    if now-lastLoot>=LOOT_INT then
+        lastLoot=now
         pcall(updateLootCache); pcall(cleanWCache)
     end
-    pcall(drawLootLayer)
-    pcall(drawRadar)
-    pcall(updateAim)
-    pcall(updateHitmarkers)
+    pcall(drawLootLayer); pcall(drawRadar); pcall(updateAim); pcall(updateHitmarkers)
 end
 
 -- ══════════════════════════════════════════════════════════
 -- Start / Stop
 -- ══════════════════════════════════════════════════════════
-local Running = false
-
+local Running=false
 function StartHub()
-    if Running then return end; Running = true
+    if Running then return end; Running=true
     buildPriceMap(); buildWeaponSet()
     connectHitEvent(); ensureHitsound(); applyLighting(); applyNoGrass()
     conn = RunService.Heartbeat:Connect(renderFrame)
 end
 
 function StopHub()
-    Running = false
-    if conn then conn:Disconnect(); conn = nil end
-    if hitConn then pcall(function() hitConn:Disconnect() end); hitConn = nil end
+    Running=false
+    if conn then conn:Disconnect(); conn=nil end
+    if hitConn then pcall(function() hitConn:Disconnect() end); hitConn=nil end
     for k in pairs(ESPData) do espClear(k) end
     for key in pairs(SkelLines) do skelClear(key) end
-    for obj in pairs(LootDraw) do killLootDraw(obj) end
-    LootDraw = {}; LootCache = {}
-    for _, c in ipairs(AttrConns) do pcall(function() c:Disconnect() end) end
+    for obj in pairs(LootDraw) do killLootDraw(obj) end; LootDraw={}; LootCache={}
+    for _,c in ipairs(AttrConns) do pcall(function() c:Disconnect() end) end
     table.clear(AttrConns); table.clear(WatchedContainers); table.clear(WatchedCorpses)
     table.clear(OpenedContainers); table.clear(PlayerOpened)
     for _, conns in pairs(PromptConns) do
         for _, conn in ipairs(conns) do pcall(function() conn:Disconnect() end) end
     end
-    PromptConns = {}
-    for _, entry in ipairs(HM_LINES) do
-        for _, l in ipairs(entry.lines) do l.Visible = false end
-    end
-    HM_LINES = {}; HM_POOL = {}
+    PromptConns={}
+    for _,entry in ipairs(HM_LINES) do for _,l in ipairs(entry.lines) do l.Visible=false end end
+    HM_LINES={}; HM_POOL={}
     destroyRadarObjs()
-    for i = 1, BlipN do pcall(function() Blips[i].obj:Destroy() end) end
-    Blips = {}; BlipN = 0
-    if fovObj then pcall(function() fovObj:Destroy() end); fovObj = nil end
-    if InvGui and InvGui.Parent then InvGui:Destroy(); InvGui = nil end
-    if origGrassOn ~= nil then
-        local terrain = Workspace:FindFirstChildOfClass("Terrain")
-        if terrain then terrain.Decoration = origGrassOn end
-        origGrassOn = nil
+    for i=1,BlipN do pcall(function() Blips[i].obj:Destroy() end) end
+    Blips={}; BlipN=0
+    if fovObj then fovObj:Destroy(); fovObj=nil end
+    if InvGui and InvGui.Parent then InvGui:Destroy(); InvGui=nil end
+    if origGrassOn~=nil then
+        local terrain=Workspace:FindFirstChildOfClass("Terrain")
+        if terrain then terrain.Decoration=origGrassOn end; origGrassOn=nil
     end
     table.clear(NPCCache)
-    aimTarget = nil; prevTargetHP = nil
     applyLighting()
 end
 
@@ -1635,31 +1527,38 @@ end
 -- ══════════════════════════════════════════════════════════
 local RF
 do
-    local ok, lib = pcall(function()
+    local ok,lib=pcall(function()
         return loadstring(game:HttpGet("https://sirius.menu/rayfield"))()
     end)
-    if ok and lib then RF = lib
+    if ok and lib then RF=lib
     else warn("[OLLIE] Rayfield недоступен"); StartHub(); return end
 end
 
-local Win = RF:CreateWindow({
-    Name="OLLIE HUB  v27.3", LoadingTitle="OLLIE HUB",
-    LoadingSubtitle="ESP v27.3  Android/Delta", Theme="Default",
+local Win=RF:CreateWindow({
+    Name="OLLIE HUB  v25.6", LoadingTitle="OLLIE HUB",
+    LoadingSubtitle="ESP+ v25.6  Android/Delta", Theme="Default",
     ToggleUIKeybind="K", ConfigurationSaving={Enabled=false},
     Discord={Enabled=false}, KeySystem=false,
 })
 
 -- ════ Tab: ESP ════
-local T1 = Win:CreateTab("ESP","eye")
+local T1=Win:CreateTab("ESP","eye")
 
-T1:CreateSection("ESP")
+T1:CreateSection("Игроки / NPC")
+T1:CreateToggle({Name="Игроки (красный)", CurrentValue=CFG.ShowPlayers, Flag="ShowPlayers",
+    Callback=function(v) CFG.ShowPlayers=v end})
+T1:CreateToggle({Name="NPC (зелёный)",    CurrentValue=CFG.ShowNPCs,    Flag="ShowNPCs",
+    Callback=function(v) CFG.ShowNPCs=v end})
 T1:CreateToggle({Name="Боксы",            CurrentValue=CFG.ShowBoxes,   Flag="ShowBoxes",
     Callback=function(v) CFG.ShowBoxes=v end})
 T1:CreateToggle({Name="Никнейм",          CurrentValue=CFG.ShowName,     Flag="ShowName",
     Callback=function(v) CFG.ShowName=v end})
 T1:CreateToggle({Name="Дистанция",        CurrentValue=CFG.ShowDistance, Flag="ShowDistance",
     Callback=function(v) CFG.ShowDistance=v end})
--- Убран тумблер "HP бар"
+T1:CreateToggle({Name="HP бар",           CurrentValue=CFG.ShowHP,       Flag="ShowHP",
+    Callback=function(v) CFG.ShowHP=v end})
+T1:CreateToggle({Name="Линии (красные)",  CurrentValue=CFG.ShowLines,    Flag="ShowLines",
+    Callback=function(v) CFG.ShowLines=v end})
 T1:CreateToggle({Name="Скелет ESP",       CurrentValue=CFG.ShowSkeleton, Flag="ShowSkeleton",
     Callback=function(v) CFG.ShowSkeleton=v
         if not v then
@@ -1667,13 +1566,13 @@ T1:CreateToggle({Name="Скелет ESP",       CurrentValue=CFG.ShowSkeleton, F
         end
     end})
 T1:CreateSlider({Name="Дистанция (игроки)", Range={100,1200}, Increment=25, Suffix="st",
-    CurrentValue=CFG.MaxDistPlayer, Flag="MaxDistPlayer",
-    Callback=function(v) CFG.MaxDistPlayer=v end})
+    CurrentValue=CFG.MaxDistPlayer, Flag="MaxDistPlayer", Callback=function(v) CFG.MaxDistPlayer=v end})
 T1:CreateSlider({Name="Дистанция (NPC)",    Range={100,1200}, Increment=25, Suffix="st",
-    CurrentValue=CFG.MaxDistNPC,    Flag="MaxDistNPC",
-    Callback=function(v) CFG.MaxDistNPC=v end})
+    CurrentValue=CFG.MaxDistNPC,    Flag="MaxDistNPC",    Callback=function(v) CFG.MaxDistNPC=v    end})
 T1:CreateSlider({Name="Толщина бокса",  Range={1,5}, Increment=1, CurrentValue=CFG.BoxThick,
     Flag="BoxThick", Callback=function(v) CFG.BoxThick=v end})
+T1:CreateSlider({Name="Ширина HP", Range={2,8}, Increment=1, CurrentValue=CFG.HPBarW,
+    Flag="HPBarW", Callback=function(v) CFG.HPBarW=v end})
 T1:CreateSlider({Name="Размер текста", Range={9,20}, Increment=1, CurrentValue=CFG.TextSize,
     Flag="TextSize", Callback=function(v) CFG.TextSize=v end})
 
@@ -1693,11 +1592,9 @@ T1:CreateToggle({Name="Скрывать открытые", CurrentValue=CFG.Remo
 T1:CreateSlider({Name="Размер кружка",  Range={3,14}, Increment=1, CurrentValue=CFG.LootDotRadius,
     Flag="LootDotRadius", Callback=function(v) CFG.LootDotRadius=v end})
 T1:CreateSlider({Name="Дальность лута", Range={50,600}, Increment=25, Suffix="st",
-    CurrentValue=CFG.LootMaxDist, Flag="LootMaxDist",
-    Callback=function(v) CFG.LootMaxDist=v end})
+    CurrentValue=CFG.LootMaxDist, Flag="LootMaxDist", Callback=function(v) CFG.LootMaxDist=v end})
 T1:CreateSlider({Name="Макс. меток", Range={10,120}, Increment=5,
-    CurrentValue=CFG.MaxLootVisible, Flag="MaxLootVisible",
-    Callback=function(v) CFG.MaxLootVisible=v end})
+    CurrentValue=CFG.MaxLootVisible, Flag="MaxLootVisible", Callback=function(v) CFG.MaxLootVisible=v end})
 
 T1:CreateSection("Прочий лут")
 T1:CreateToggle({Name="Трупы", CurrentValue=CFG.ShowCorpses, Flag="ShowCorpses", Callback=function(v) CFG.ShowCorpses=v end})
@@ -1706,12 +1603,10 @@ T1:CreateToggle({Name="Выходы",CurrentValue=CFG.ShowExits,   Flag="ShowExi
 T1:CreateToggle({Name="Квесты",CurrentValue=CFG.ShowQuests,  Flag="ShowQuests",  Callback=function(v) CFG.ShowQuests=v  end})
 
 -- ════ Tab: Combat ════
-local T6 = Win:CreateTab("Combat","sword")
+local T6=Win:CreateTab("Combat","sword")
 T6:CreateSection("Hitmarker")
-T6:CreateToggle({Name="Хитмаркер", CurrentValue=CFG.ShowHitmarker, Flag="ShowHitmarker",
-    Callback=function(v) CFG.ShowHitmarker=v end})
-T6:CreateToggle({Name="Хитсаунд",  CurrentValue=CFG.ShowHitsound,  Flag="ShowHitsound",
-    Callback=function(v) CFG.ShowHitsound=v  end})
+T6:CreateToggle({Name="Хитмаркер", CurrentValue=CFG.ShowHitmarker, Flag="ShowHitmarker", Callback=function(v) CFG.ShowHitmarker=v end})
+T6:CreateToggle({Name="Хитсаунд",  CurrentValue=CFG.ShowHitsound,  Flag="ShowHitsound",  Callback=function(v) CFG.ShowHitsound=v  end})
 T6:CreateSlider({Name="Размер", Range={5,30}, Increment=1, CurrentValue=CFG.HitmarkerSize,
     Flag="HitmarkerSize", Callback=function(v) CFG.HitmarkerSize=v end})
 T6:CreateSlider({Name="Время ×0.1с", Range={1,20}, Increment=1,
@@ -1722,88 +1617,61 @@ T6:CreateSlider({Name="Громкость", Range={0,10}, Increment=1,
     Callback=function(v) CFG.HitsoundVol=v/10 end})
 
 -- ════ Tab: Radar ════
-local T2 = Win:CreateTab("Radar","radar")
-T2:CreateToggle({Name="Радар", CurrentValue=CFG.RadarOn, Flag="RadarOn",
-    Callback=function(v) CFG.RadarOn=v end})
+local T2=Win:CreateTab("Radar","radar")
+T2:CreateToggle({Name="Радар", CurrentValue=CFG.RadarOn, Flag="RadarOn", Callback=function(v) CFG.RadarOn=v end})
 T2:CreateSlider({Name="Размер", Range={100,280}, Increment=10, CurrentValue=CFG.RadarSize,
     Flag="RadarSize", Callback=function(v) CFG.RadarSize=v end})
 T2:CreateSlider({Name="Дальность", Range={100,700}, Increment=25, Suffix="st",
-    CurrentValue=CFG.RadarRange, Flag="RadarRange",
-    Callback=function(v) CFG.RadarRange=v end})
+    CurrentValue=CFG.RadarRange, Flag="RadarRange", Callback=function(v) CFG.RadarRange=v end})
 T2:CreateDropdown({Name="Позиция", Options={"TopRight","TopLeft","BottomRight"},
-    CurrentOption={CFG.RadarPos}, Flag="RadarPos",
-    Callback=function(v) CFG.RadarPos=v[1] end})
+    CurrentOption={CFG.RadarPos}, Flag="RadarPos", Callback=function(v) CFG.RadarPos=v[1] end})
 
 -- ════ Tab: Visual ════
-local T3 = Win:CreateTab("Visual","sun")
+local T3=Win:CreateTab("Visual","sun")
 T3:CreateToggle({Name="Fullbright", CurrentValue=CFG.Fullbright, Flag="Fullbright",
     Callback=function(v) CFG.Fullbright=v; if v then CFG.NightMode=false end; applyLighting() end})
 T3:CreateToggle({Name="Night Mode", CurrentValue=CFG.NightMode, Flag="NightMode",
     Callback=function(v) CFG.NightMode=v; if v then CFG.Fullbright=false end; applyLighting() end})
-T3:CreateToggle({Name="No Fog",   CurrentValue=CFG.NoFog,   Flag="NoFog",
-    Callback=function(v) CFG.NoFog=v; applyLighting() end})
-T3:CreateToggle({Name="No Grass", CurrentValue=CFG.NoGrass, Flag="NoGrass",
-    Callback=function(v) CFG.NoGrass=v; applyNoGrass() end})
+T3:CreateToggle({Name="No Fog",     CurrentValue=CFG.NoFog, Flag="NoFog", Callback=function(v) CFG.NoFog=v; applyLighting() end})
+T3:CreateToggle({Name="No Grass",   CurrentValue=CFG.NoGrass, Flag="NoGrass", Callback=function(v) CFG.NoGrass=v; applyNoGrass() end})
 
 -- ════ Tab: Aimbot ════
-local T4 = Win:CreateTab("Aimbot","crosshair")
-
-T4:CreateSection("Основное")
-T4:CreateToggle({Name="Aimbot (ПКМ / Auto)", CurrentValue=CFG.AimOn, Flag="AimOn",
+local T4=Win:CreateTab("Aimbot","crosshair")
+T4:CreateToggle({Name="Aimbot (ПКМ)",   CurrentValue=CFG.AimOn, Flag="AimOn",
     Callback=function(v)
         CFG.AimOn=v
-        if not v and fovObj then pcall(function() fovObj:Destroy() end); fovObj=nil end
+        if not v and fovObj then fovObj:Destroy(); fovObj=nil end
     end})
-T4:CreateToggle({Name="Touch/Auto режим (без кнопки)", CurrentValue=CFG.AimTouchMode, Flag="AimTouchMode",
-    Callback=function(v) CFG.AimTouchMode=v end})
-T4:CreateToggle({Name="Silent Aim (мгновенный)", CurrentValue=CFG.AimSilent, Flag="AimSilent",
-    Callback=function(v) CFG.AimSilent=v end})
 T4:CreateToggle({Name="FOV окружность", CurrentValue=CFG.ShowFOVCircle, Flag="ShowFOVCircle",
     Callback=function(v)
         CFG.ShowFOVCircle=v
-        if not v and fovObj then pcall(function() fovObj:Destroy() end); fovObj=nil end
+        if not v and fovObj then fovObj:Destroy(); fovObj=nil end
     end})
-
-T4:CreateSection("Цели")
-T4:CreateToggle({Name="Игроки", CurrentValue=CFG.AimPlayers, Flag="AimPlayers",
-    Callback=function(v) CFG.AimPlayers=v end})
-T4:CreateToggle({Name="NPC/Боты", CurrentValue=CFG.AimNPCs, Flag="AimNPCs",
-    Callback=function(v) CFG.AimNPCs=v end})
-T4:CreateToggle({Name="Упреждение", CurrentValue=CFG.AimPrediction, Flag="AimPrediction",
-    Callback=function(v) CFG.AimPrediction=v end})
+T4:CreateToggle({Name="Игроки", CurrentValue=CFG.AimPlayers, Flag="AimPlayers", Callback=function(v) CFG.AimPlayers=v end})
+T4:CreateToggle({Name="NPC",    CurrentValue=CFG.AimNPCs,    Flag="AimNPCs",    Callback=function(v) CFG.AimNPCs=v    end})
+T4:CreateToggle({Name="Упреждение", CurrentValue=CFG.AimPrediction, Flag="AimPrediction", Callback=function(v) CFG.AimPrediction=v end})
+T4:CreateSlider({Name="Скорость", Range={1,10}, Increment=1,
+    CurrentValue=math.max(1,math.floor(CFG.AimSpeed*20)), Flag="AimSpeed",
+    Callback=function(v) CFG.AimSpeed=v/20 end})
+T4:CreateSlider({Name="Плавность", Range={1,20}, Increment=1, CurrentValue=CFG.AimSmoothing,
+    Flag="AimSmoothing", Callback=function(v) CFG.AimSmoothing=v end})
+T4:CreateSlider({Name="FOV", Range={30,350}, Increment=5, CurrentValue=CFG.AimFOV,
+    Flag="AimFOV", Callback=function(v) CFG.AimFOV=v end})
+T4:CreateSlider({Name="Lock сек", Range={1,20}, Increment=1,
+    CurrentValue=math.floor(CFG.AimLockDuration*10), Flag="AimLockDuration",
+    Callback=function(v) CFG.AimLockDuration=v/10 end})
 T4:CreateDropdown({Name="Часть тела", Options={"Head","UpperTorso","Torso","HumanoidRootPart"},
     CurrentOption={CFG.AimPart}, Flag="AimPart",
     Callback=function(v) CFG.AimPart=v[1]; aimTarget=nil end})
-T4:CreateSlider({Name="Мин. HP цели", Range={0,200}, Increment=5, CurrentValue=CFG.AimMinHP,
-    Flag="AimMinHP", Callback=function(v) CFG.AimMinHP=v end})
-
-T4:CreateSection("Настройка")
-T4:CreateSlider({Name="Скорость (1=медл, 10=быстр)", Range={1,10}, Increment=1,
-    CurrentValue=math.max(1,math.floor(CFG.AimSpeed*20)), Flag="AimSpeed",
-    Callback=function(v) CFG.AimSpeed=v/20 end})
-T4:CreateSlider({Name="Плавность (1=резко, 20=плавно)", Range={1,20}, Increment=1,
-    CurrentValue=CFG.AimSmoothing, Flag="AimSmoothing",
-    Callback=function(v) CFG.AimSmoothing=v end})
-T4:CreateSlider({Name="FOV", Range={30,350}, Increment=5, CurrentValue=CFG.AimFOV,
-    Flag="AimFOV", Callback=function(v) CFG.AimFOV=v end})
-T4:CreateSlider({Name="Lock сек ×0.1", Range={1,30}, Increment=1,
-    CurrentValue=math.floor(CFG.AimLockDuration*10), Flag="AimLockDuration",
-    Callback=function(v) CFG.AimLockDuration=v/10 end})
-T4:CreateSlider({Name="Упреждение ×0.01", Range={1,30}, Increment=1,
-    CurrentValue=math.floor(CFG.AimPredictMult*100), Flag="AimPredictMult",
-    Callback=function(v) CFG.AimPredictMult=v/100 end})
 
 -- ════ Tab: Main ════
-local T5 = Win:CreateTab("Main","home")
+local T5=Win:CreateTab("Main","home")
 T5:CreateSection("Управление")
 T5:CreateButton({Name="Start",           Callback=function() StartHub() end})
 T5:CreateButton({Name="Stop",            Callback=function() StopHub() end})
 T5:CreateButton({Name="Обновить данные", Callback=function() buildPriceMap(); buildWeaponSet() end})
 T5:CreateButton({Name="Сбросить NPC кэш", Callback=function()
-    table.clear(NPCCache); aimTarget=nil
-end})
-T5:CreateButton({Name="Сброс аим цели", Callback=function()
-    aimTarget=nil; prevTargetHP=nil; aimLockUntil=0
+    table.clear(NPCCache)
 end})
 
 T5:CreateSection("Инвентарь игрока")
@@ -1816,10 +1684,12 @@ T5:CreateDropdown({Name="Игрок", Options=invPlayerOptions, CurrentOption={"
     Flag="InvPlayer", Callback=function(v) selectedInvPlayer=Players:FindFirstChild(v[1]) end})
 T5:CreateButton({Name="Показать инвентарь", Callback=function() showInventory(selectedInvPlayer) end})
 
-T5:CreateSection("Инфо v27.3")
-T5:CreateLabel("OLLIE HUB v27.3 — Android/Delta build")
-T5:CreateLabel("ESP forced-on (игроки + боты)")
-T5:CreateLabel("HP-бар удален")
+T5:CreateSection("Инфо")
+T5:CreateLabel("OLLIE HUB v25.6 — Android/Delta build")
+T5:CreateLabel("Игроки — красный / NPC — зелёный")
+T5:CreateLabel("NPC: AiZones + Bots + NPCs + Entities + Enemies")
+T5:CreateLabel("     + Mobs + Characters + AI + Bandits + Guards")
+T5:CreateLabel("Скелет ESP: авто R6/R15, оранжевый")
 T5:CreateLabel("Toggle UI: K    Aimbot: ПКМ")
 
 StartHub()
