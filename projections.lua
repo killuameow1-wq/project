@@ -1,29 +1,27 @@
--- ╔══════════════════════════════════════════════════════════════════╗
--- ║        OLLIE HUB v26.0 · Project Delta (Android)                ║
--- ║        Full Merge: ESP + Loot + Radar + Aimbot + Visuals        ║
--- ╚══════════════════════════════════════════════════════════════════╝
+-- ══════════════════════════════════════════════════════════
+-- Project Delta — OLLIE ESP (Players, NPCs, Loot)
+-- Rayfield GUI · Fixed Box Scaling · Centered Name BG
+-- ══════════════════════════════════════════════════════════
 
 if not game:IsLoaded() then repeat task.wait() until game:IsLoaded() end
 
+local Rayfield = loadstring(game:HttpGet('https://sirius.menu/rayfield'))()
 local Players    = game:GetService("Players")
 local Workspace  = game:GetService("Workspace")
-local Lighting   = game:GetService("Lighting")
 local RunService = game:GetService("RunService")
-local UIS        = game:GetService("UserInputService")
 local RS         = game:GetService("ReplicatedStorage")
 local LP         = Players.LocalPlayer
 
 local D = Drawing
-if not D then warn("[OLLIE] Drawing API недоступен"); return end
-
+if not D then warn("[ESP] Drawing API недоступен"); return end
 local FONT = Drawing.Fonts and (Drawing.Fonts.Plex or Drawing.Fonts.Monospace or Drawing.Fonts.UI) or 2
 local CIRCLE_OK = pcall(function() local c = D.new("Circle"); c.Filled = true; c:Destroy() end)
 
 -- ══════════════════════════════════════════════════════════
--- GLOBAL CONFIG
+-- CONFIG
 -- ══════════════════════════════════════════════════════════
 local CFG = {
-    -- ESP
+    -- ESP General
     ESP_Enabled = false,
     ShowPlayers = true,
     ShowNPCs = true,
@@ -33,13 +31,19 @@ local CFG = {
     ShowDistance = true,
     ShowHealth = true,
     MaxDistance = 5000,
+    
+    -- Box Scaling
     BoxScaling = true,
     BaseBoxWidth = 40,
     BaseBoxHeight = 70,
+    
+    -- Name Background
     NameBackground = true,
     NameBgColor = Color3.fromRGB(0, 0, 0),
     NameBgTransparency = 0.5,
     NameBgPadding = 3,
+    
+    -- Colors
     PlayerColor = Color3.fromRGB(0, 255, 127),
     PlayerRGB = false,
     PlayerRGBSpeed = 1,
@@ -47,7 +51,8 @@ local CFG = {
     NPCRGB = false,
     NPCRGBSpeed = 1,
 
-    -- Loot
+    -- Loot ESP
+    LootEnabled = true,
     LootMaxDist = 300,
     MaxLootVisible = 40,
     LootFadeStart = 0.50,
@@ -70,73 +75,32 @@ local CFG = {
     ColDrop = Color3.fromRGB(80, 220, 255),
     ColExit = Color3.fromRGB(60, 255, 120),
     ColQuest = Color3.fromRGB(190, 100, 255),
-
-    -- Radar
-    RadarOn = true,
-    RadarSize = 160,
-    RadarRange = 350,
-    RadarPos = "TopRight",
-    ColRadar = Color3.fromRGB(0, 220, 170),
-
-    -- Aimbot
-    AimOn = false,
-    AimFOV = 120,
-    AimSpeed = 0.14,
-    AimSmoothing = 6,
-    AimPlayers = true,
-    AimNPCs = false,
-    AimPart = "Head",
-    AimPrediction = true,
-    AimPredictMult = 0.08,
-    AimLockDuration = 0.5,
-    ShowFOVCircle = true,
-    ColFOV = Color3.fromRGB(255, 255, 255),
-
-    -- Hitmarker
-    ShowHitmarker = true,
-    HitmarkerSize = 10,
-    HitmarkerTime = 0.25,
-    ShowHitsound = true,
-    HitsoundVol = 0.6,
-    ColHitmarker = Color3.fromRGB(255, 60, 60),
-
-    -- Visuals
-    NoGrass = false,
-    NightMode = false,
-    Fullbright = false,
-    NoFog = false,
 }
 
 -- ══════════════════════════════════════════════════════════
 -- NPC DATABASE
 -- ══════════════════════════════════════════════════════════
 local FRIENDLY_NPC = {
-    ["Anna"] = true, ["Robert"] = true, ["Designer"] = true, ["George"] = true,
-    ["Tarmo"] = true, ["Seryozha"] = true, ["Sophia"] = true, ["Nurse"] = true,
-    ["Blaze"] = true, ["Mihkel"] = true, ["Jake"] = true, ["Broker"] = true,
-    ["Boss"] = true, ["UNO Peacekeeper"] = true, ["UNO Peacekeepers"] = true,
-    ["Peacekeeper"] = true, ["Peacekeepers"] = true,
+    ["Anna"]=true, ["Robert"]=true, ["Designer"]=true, ["George"]=true,
+    ["Tarmo"]=true, ["Seryozha"]=true, ["Sophia"]=true, ["Nurse"]=true,
+    ["Blaze"]=true, ["Mihkel"]=true, ["Jake"]=true, ["Broker"]=true,
+    ["Boss"]=true, ["UNO Peacekeeper"]=true, ["UNO Peacekeepers"]=true,
+    ["Peacekeeper"]=true, ["Peacekeepers"]=true,
 }
 local HOSTILE_NPC = {
-    ["Whisper"] = true, ["Dozer"] = true, ["Anton"] = true, ["Death"] = true,
-    ["DEATH"] = true, ["MI-24V"] = true, ["Scav King"] = true, ["BTR-80"] = true,
-    ["Griff"] = true, ["Highway Rat"] = true, ["Highway Bandit"] = true,
-    ["Wasteland Rat"] = true, ["Wasteland Bandit"] = true, ["Sniper Bandit"] = true,
-    ["Marksman Bandit"] = true, ["Anton Guard"] = true,
-    ["Occupant Survey Team Member"] = true, ["Occupant Survey Team"] = true,
-    ["Occupant Soldier"] = true, ["Occupant Sniper"] = true,
-    ["UNO Soldier"] = true, ["Scav"] = true, ["Scavs"] = true,
+    ["Whisper"]=true, ["Dozer"]=true, ["Anton"]=true, ["Death"]=true,
+    ["DEATH"]=true, ["MI-24V"]=true, ["Scav King"]=true, ["BTR-80"]=true,
+    ["Griff"]=true, ["Highway Rat"]=true, ["Highway Bandit"]=true,
+    ["Wasteland Rat"]=true, ["Wasteland Bandit"]=true, ["Sniper Bandit"]=true,
+    ["Marksman Bandit"]=true, ["Anton Guard"]=true,
+    ["Occupant Survey Team Member"]=true, ["Occupant Survey Team"]=true,
+    ["Occupant Soldier"]=true, ["Occupant Sniper"]=true,
+    ["UNO Soldier"]=true, ["Scav"]=true, ["Scavs"]=true,
 }
 
 -- ══════════════════════════════════════════════════════════
 -- UTILS
 -- ══════════════════════════════════════════════════════════
-local function safe(fn, ...)
-    local ok, err = pcall(fn, ...)
-    if not ok then warn("[OLLIE] " .. tostring(err)) end
-    return ok
-end
-
 local Cam
 local function refreshCam() Cam = Workspace.CurrentCamera end
 
@@ -150,11 +114,9 @@ end
 local function getHealthColor(ratio)
     ratio = math.clamp(ratio, 0, 1)
     if ratio > 0.5 then
-        local t = (ratio - 0.5) * 2
-        return Color3.new(1 - t, 1, 0)
+        return Color3.new(1 - ((ratio - 0.5) * 2), 1, 0)
     else
-        local t = ratio * 2
-        return Color3.new(1, t, 0)
+        return Color3.new(1, ratio * 2, 0)
     end
 end
 
@@ -177,12 +139,11 @@ local function cleanName(attr, fallback)
     return s
 end
 
-local function distStu(pos)
+local function distM(pos)
     local hrp = LP.Character and LP.Character:FindFirstChild("HumanoidRootPart")
     if not hrp then return 99999 end
     return math.round((hrp.Position - pos).Magnitude)
 end
-local distM = distStu
 
 local function getHRP()
     local c = LP.Character
@@ -225,7 +186,7 @@ local function isNPC(character)
 end
 
 -- ══════════════════════════════════════════════════════════
--- ESP SYSTEM
+-- ESP SYSTEM (Players & NPCs)
 -- ══════════════════════════════════════════════════════════
 local Drawings = {}
 local playerHue, npcHue = 0, 0
@@ -283,7 +244,7 @@ local function updateESP()
             data.Name.Visible=false; data.Distance.Visible=false; data.Health.Visible=false
             continue
         end
-        local d = distM(root.Position)
+        local d = (root.Position - myRoot.Position).Magnitude
         if d > CFG.MaxDistance then
             data.Box.Visible=false; data.Line.Visible=false; data.NameBg.Visible=false
             data.Name.Visible=false; data.Distance.Visible=false; data.Health.Visible=false
@@ -299,7 +260,6 @@ local function updateESP()
         local h = CFG.BaseBoxHeight
         local w = CFG.BaseBoxWidth
         if CFG.BoxScaling then
-            -- Калибровка: уменьшен множитель и добавлены жесткие лимиты
             local scale = 1 / (sp.Z * math.tan(math.rad(Cam.FieldOfView * 0.5)) * 2) * 50
             h = math.clamp(math.floor(CFG.BaseBoxHeight * scale), 15, 150)
             w = math.clamp(math.floor(CFG.BaseBoxWidth * scale), 10, 90)
@@ -324,7 +284,7 @@ local function updateESP()
             data.Line.Color = color
         end
 
-        -- Name & Background (Центрирование)
+        -- Name & Background
         local plr = Players:GetPlayerFromCharacter(char)
         local displayName = plr and plr.DisplayName or (isNPC(char) and char.Name or "Unknown")
         
@@ -339,7 +299,6 @@ local function updateESP()
         data.NameBg.Visible = CFG.ShowName and CFG.NameBackground
         if data.NameBg.Visible then
             data.NameBg.Size = Vector2.new(bgW, bgH)
-            -- Позиция: cx - половина ширины, Y - половина высоты относительно точки
             data.NameBg.Position = Vector2.new(cx - (bgW / 2), (topY - 15) - (bgH / 2))
             data.NameBg.Color = CFG.NameBgColor
             data.NameBg.Transparency = CFG.NameBgTransparency
@@ -369,7 +328,7 @@ local function refreshTargets()
     refreshAIZones()
     if CFG.ShowPlayers then
         for _,p in pairs(Players:GetPlayers()) do
-            if p ~= LP and p.Character then safe(createESPFor, p.Character, true) end
+            if p ~= LP and p.Character then pcall(createESPFor, p.Character, true) end
         end
     else
         for c,d in pairs(Drawings) do if d.IsPlayer then removeESPFor(c) end end
@@ -377,7 +336,7 @@ local function refreshTargets()
     if CFG.ShowNPCs then
         for _,obj in pairs(Workspace:GetDescendants()) do
             if obj:IsA("Model") and obj:FindFirstChildOfClass("Humanoid") and isNPC(obj) then
-                safe(createESPFor, obj, false)
+                pcall(createESPFor, obj, false)
             end
         end
     else
@@ -599,7 +558,7 @@ local function lootAlpha(dist, maxDist)
 end
 
 local function drawLootLayer()
-    if not Cam then return end
+    if not Cam or not CFG.LootEnabled then return end
     killLootDrawDead()
     _sortN = 0
     for obj, data in pairs(LootCache) do _sortN = _sortN + 1; _sortBuf[_sortN] = {obj=obj, data=data} end
@@ -658,262 +617,29 @@ local function drawLootLayer()
 end
 
 -- ══════════════════════════════════════════════════════════
--- RADAR
+-- RENDER LOOP & EVENT HOOKS
 -- ══════════════════════════════════════════════════════════
-local RadObjs = {}; local Blips = {}; local BlipN = 0
-local function getBlip()
-    for i=1,BlipN do if not Blips[i].used then Blips[i].used=true; return Blips[i].obj end end
-    local dot
-    if CIRCLE_OK then dot=D.new("Circle"); dot.Filled=true; dot.NumSides=8
-    else dot=D.new("Square"); dot.Filled=true end
-    dot.Transparency=0.75; dot.Visible=false
-    BlipN=BlipN+1; Blips[BlipN]={obj=dot,used=true}; return dot
-end
+local lastLoot = 0; local LOOT_INT = 0.5
 
-local function resetBlips()
-    for i=1,BlipN do Blips[i].obj.Visible=false; Blips[i].used=false end
-end
-
-local function ensureRadarObjs(center, r)
-    if not RadObjs.bg then
-        RadObjs.bg=D.new("Circle"); RadObjs.bg.Filled=true; RadObjs.bg.NumSides=64
-        RadObjs.bg.Color=Color3.new(0,0,0); RadObjs.bg.Transparency=0.35; RadObjs.bg.Visible=true
+local function renderFrame()
+    refreshCam(); if not Cam then return end
+    local now = tick()
+    
+    if CFG.ESP_Enabled then pcall(updateESP) end
+    
+    if now - lastLoot >= LOOT_INT then
+        lastLoot = now
+        pcall(updateLootCache)
     end
-    RadObjs.bg.Position=center; RadObjs.bg.Radius=r
-    if not RadObjs.ring then
-        RadObjs.ring=D.new("Circle"); RadObjs.ring.Filled=false; RadObjs.ring.NumSides=64
-        RadObjs.ring.Thickness=1.5; RadObjs.ring.Transparency=0.3; RadObjs.ring.Visible=true
-    end
-    RadObjs.ring.Color=CFG.ColRadar; RadObjs.ring.Position=center; RadObjs.ring.Radius=r
-    if not RadObjs.ring2 then
-        RadObjs.ring2=D.new("Circle"); RadObjs.ring2.Filled=false; RadObjs.ring2.NumSides=64
-        RadObjs.ring2.Thickness=1; RadObjs.ring2.Transparency=0.6; RadObjs.ring2.Visible=true
-    end
-    RadObjs.ring2.Color=CFG.ColRadar; RadObjs.ring2.Position=center; RadObjs.ring2.Radius=r*0.5
-    if not RadObjs.cross1 then
-        RadObjs.cross1=D.new("Line"); RadObjs.cross1.Thickness=1; RadObjs.cross1.Transparency=0.5; RadObjs.cross1.Visible=true
-        RadObjs.cross2=D.new("Line"); RadObjs.cross2.Thickness=1; RadObjs.cross2.Transparency=0.5; RadObjs.cross2.Visible=true
-    end
-    local cs=5
-    RadObjs.cross1.Color=CFG.ColRadar; RadObjs.cross1.From=center-Vector2.new(cs,0); RadObjs.cross1.To=center+Vector2.new(cs,0)
-    RadObjs.cross2.Color=CFG.ColRadar; RadObjs.cross2.From=center-Vector2.new(0,cs); RadObjs.cross2.To=center+Vector2.new(0,cs)
-    if not RadObjs.north then
-        RadObjs.north=D.new("Text"); RadObjs.north.Text="N"; RadObjs.north.Color=CFG.ColRadar
-        RadObjs.north.Size=11; RadObjs.north.Center=true; RadObjs.north.Outline=true
-        RadObjs.north.Transparency=0; RadObjs.north.Visible=true; RadObjs.north.Font=FONT
-    end
-    RadObjs.north.Position=Vector2.new(center.X, center.Y-r+11)
+    pcall(drawLootLayer)
 end
 
-local function destroyRadarObjs()
-    for k,v in pairs(RadObjs) do if v and v.Destroy then pcall(function() v:Destroy() end) end; RadObjs[k]=nil end
-end
+RunService.RenderStepped:Connect(renderFrame)
 
-local function drawRadar()
-    if not CFG.RadarOn then destroyRadarObjs(); resetBlips(); return end
-    if not Cam then return end
-    local vp=Cam.ViewportSize; local r=CFG.RadarSize*0.5
-    local cx,cy
-    if CFG.RadarPos=="TopLeft" then cx,cy=r+14,r+14
-    elseif CFG.RadarPos=="BottomRight" then cx,cy=vp.X-r-14,vp.Y-r-14
-    else cx,cy=vp.X-r-14,r+14 end
-    local center=Vector2.new(cx,cy)
-    ensureRadarObjs(center,r); resetBlips()
-    local hrp=getHRP(); if not hrp then return end
-    local origin=hrp.Position; local scale=r/CFG.RadarRange
-    local function plot(wpos,col,dotR,fade)
-        local delta=wpos-origin
-        if delta.Magnitude>CFG.RadarRange then return end
-        local dp=center+Vector2.new(delta.X*scale,-delta.Z*scale)
-        local off=(dp-center).Magnitude; if off>r then return end
-        local edgeFade=fade and (1-math.clamp(off/r,0.6,1))/0.4 or 1
-        local dot=getBlip()
-        dot.Color=col; dot.Transparency=math.clamp(0.6+(1-edgeFade)*0.3,0.6,0.9)
-        dot.Position=dp
-        if CIRCLE_OK then dot.Radius=(dotR or 3) else dot.Size=Vector2.new((dotR or 3)*2,(dotR or 3)*2) end
-        dot.Visible=true
-    end
-    if CFG.ShowContainers then for _,data in pairs(LootCache) do if data.ltype=="container" then plot(data.pos,data.col,4,true) end end end
-    if CFG.ShowExits then for _,data in pairs(LootCache) do if data.ltype=="exit" then plot(data.pos,CFG.ColExit,5,false) end end end
-    -- ESP цели на радаре
-    if CFG.ESP_Enabled then
-        for char, data in pairs(Drawings) do
-            local root = char:FindFirstChild("HumanoidRootPart")
-            if root then
-                plot(root.Position, data.IsPlayer and Color3.fromRGB(255,60,60) or Color3.fromRGB(255,165,0), 3, true)
-            end
-        end
-    end
-end
-
--- ══════════════════════════════════════════════════════════
--- HITMARKER
--- ══════════════════════════════════════════════════════════
-local HM_LINES={}; local HM_POOL={}
-local function getHMLines()
-    local n = #HM_POOL
-    if n > 0 then local sl = HM_POOL[n]; HM_POOL[n] = nil; return sl end
-    local lines={}
-    for i=1,4 do local l=D.new("Line"); l.Color=CFG.ColHitmarker; l.Thickness=2; l.Visible=false; lines[i]=l end
-    return lines
-end
-
-local function spawnHitmarker()
-    if not Cam then return end
-    local vp=Cam.ViewportSize; local cx=vp.X*0.5; local cy=vp.Y*0.5; local s=CFG.HitmarkerSize
-    local lines=getHMLines(); local gap=3
-    local offsets={{Vector2.new(cx,cy-gap),Vector2.new(cx,cy-s)},{Vector2.new(cx,cy+gap),Vector2.new(cx,cy+s)},{Vector2.new(cx-gap,cy),Vector2.new(cx-s,cy)},{Vector2.new(cx+gap,cy),Vector2.new(cx+s,cy)}}
-    for i,l in ipairs(lines) do l.Color=CFG.ColHitmarker; l.From=offsets[i][1]; l.To=offsets[i][2]; l.Transparency=0; l.Visible=true end
-    HM_LINES[#HM_LINES+1]={lines=lines,expireAt=tick()+CFG.HitmarkerTime}
-end
-
-local function updateHitmarkers()
-    local now=tick(); local i=1
-    while i<=#HM_LINES do
-        local entry=HM_LINES[i]; local rem=entry.expireAt-now
-        if rem<=0 then
-            for _,l in ipairs(entry.lines) do l.Visible=false end
-            HM_POOL[#HM_POOL+1]=entry.lines
-            local last=#HM_LINES; HM_LINES[i]=HM_LINES[last]; HM_LINES[last]=nil
-        else
-            local alpha=math.clamp(rem/CFG.HitmarkerTime,0,1)
-            for _,l in ipairs(entry.lines) do l.Transparency=1-alpha end
-            i=i+1
-        end
-    end
-end
-
-local HitSound=nil
-local function ensureHitsound()
-    if HitSound and HitSound.Parent then return end
-    pcall(function() local s=Instance.new("Sound"); s.SoundId="rbxassetid://264486467"; s.Volume=CFG.HitsoundVol; s.RollOffMaxDistance=0; s.Parent=LP.PlayerGui; HitSound=s end)
-end
-local function playHitsound()
-    if not CFG.ShowHitsound then return end
-    ensureHitsound()
-    if HitSound then HitSound.Volume=CFG.HitsoundVol; pcall(function() HitSound:Play() end) end
-end
-local hitConn=nil
-local function connectHitEvent()
-    if hitConn then return end
-    local remotes=RS:FindFirstChild("Events") or RS:FindFirstChild("Remotes") or RS
-    for _,name in ipairs({"HitEvent","DamageEvent","Hit","OnHit","HitConfirm"}) do
-        local ev=remotes:FindFirstChild(name)
-        if ev and ev:IsA("RemoteEvent") then
-            hitConn=ev.OnClientEvent:Connect(function() if CFG.ShowHitmarker then spawnHitmarker() end; playHitsound() end)
-            return true
-        end
-    end
-    return false
-end
-
--- ══════════════════════════════════════════════════════════
--- VISUALS
--- ══════════════════════════════════════════════════════════
-local origL={Brightness=Lighting.Brightness, FogEnd=Lighting.FogEnd, FogStart=Lighting.FogStart, ClockTime=Lighting.ClockTime, Ambient=Lighting.Ambient}
-local function applyLighting()
-    if CFG.Fullbright then Lighting.Brightness=3; Lighting.ClockTime=12; Lighting.Ambient=Color3.fromRGB(180,180,180)
-    elseif CFG.NightMode then Lighting.Brightness=0; Lighting.ClockTime=0; Lighting.Ambient=Color3.fromRGB(15,15,30)
-    else Lighting.Brightness=origL.Brightness; Lighting.ClockTime=origL.ClockTime; Lighting.Ambient=origL.Ambient end
-    Lighting.FogEnd=CFG.NoFog and 1e6 or origL.FogEnd
-    Lighting.FogStart=CFG.NoFog and 1e6 or origL.FogStart
-end
-local origGrassOn=nil
-local function applyNoGrass()
-    local terrain=Workspace:FindFirstChildOfClass("Terrain"); if not terrain then return end
-    if origGrassOn==nil then origGrassOn=terrain.Decoration end
-    terrain.Decoration=not CFG.NoGrass
-end
-
--- ══════════════════════════════════════════════════════════
--- AIMBOT
--- ══════════════════════════════════════════════════════════
-local aimTarget=nil; local aimLockUntil=0; local fovObj=nil; local prevTargetHP=nil
-local function updateFOV()
-    if not (CFG.ShowFOVCircle and CFG.AimOn) then if fovObj then fovObj:Destroy(); fovObj=nil end; return end
-    if not Cam then return end
-    if not fovObj then fovObj=D.new("Circle"); fovObj.Filled=false; fovObj.NumSides=64; fovObj.Color=CFG.ColFOV; fovObj.Thickness=1; fovObj.Transparency=0.6; fovObj.Visible=true end
-    local vp=Cam.ViewportSize
-    fovObj.Position=Vector2.new(vp.X*.5,vp.Y*.5); fovObj.Radius=CFG.AimFOV
-end
-
-local function getAimPart(char) return char:FindFirstChild(CFG.AimPart) or char:FindFirstChild("Head") or char:FindFirstChild("HumanoidRootPart") end
-local function getPartVelocity(part)
-    local ok, vel = pcall(function() return part.AssemblyLinearVelocity end)
-    if ok and vel then return vel end
-    local ok2, vel2 = pcall(function() return part.Velocity end)
-    if ok2 and vel2 then return vel2 end
-    return Vector3.new()
-end
-local function getPredictedPos(part)
-    if not CFG.AimPrediction then return part.Position end
-    return part.Position + getPartVelocity(part) * CFG.AimPredictMult
-end
-
-local function findTarget()
-    if not Cam then return nil end
-    local vp=Cam.ViewportSize; local sc=Vector2.new(vp.X*.5,vp.Y*.5)
-    local best,bd=nil,math.huge
-    local function check(char,hum)
-        if not hum or hum.Health<=0 then return end
-        local part=getAimPart(char); if not part then return end
-        local sp,on=w2s(getPredictedPos(part)); if not on then return end
-        local d=(sp-sc).Magnitude
-        if d<CFG.AimFOV and d<bd then best,bd=part,d end
-    end
-    if CFG.AimPlayers then
-        for _,p in ipairs(Players:GetPlayers()) do
-            if p==LP then continue end
-            local char=p.Character
-            if char then check(char,char:FindFirstChildOfClass("Humanoid")) end
-        end
-    end
-    if CFG.AimNPCs then
-        for char,_ in pairs(Drawings) do
-            if not Drawings[char].IsPlayer then
-                check(char, char:FindFirstChildOfClass("Humanoid"))
-            end
-        end
-    end
-    return best
-end
-
-local function smoothStep(t) t=math.clamp(t,0,1); return t*t*(3-2*t) end
-
-local function updateAim()
-    updateFOV()
-    if not CFG.AimOn or not Cam then aimTarget=nil; prevTargetHP=nil; return end
-    local now=tick()
-    local pressed=UIS:IsMouseButtonPressed(Enum.UserInputType.MouseButton2)
-    if pressed then
-        if not aimTarget or not aimTarget.Parent then aimTarget=findTarget(); aimLockUntil=aimTarget and (now+CFG.AimLockDuration) or 0; prevTargetHP=nil end
-        if aimTarget then
-            local hum=aimTarget.Parent and aimTarget.Parent:FindFirstChildOfClass("Humanoid")
-            if hum then
-                local hp=hum.Health
-                if prevTargetHP and hp<prevTargetHP then if CFG.ShowHitmarker then spawnHitmarker() end; playHitsound() end
-                prevTargetHP=hp
-            end
-            local targetPos=getPredictedPos(aimTarget)
-            local dir=(targetPos-Cam.CFrame.Position).Unit
-            local rawSpeed=CFG.AimSpeed/math.max(CFG.AimSmoothing*0.1,0.01)
-            local t_=smoothStep(rawSpeed)
-            local nl=Cam.CFrame.LookVector:Lerp(dir,t_)
-            Cam.CFrame=CFG.lookAt and CFrame.lookAt(Cam.CFrame.Position,Cam.CFrame.Position+nl) or CFrame.new(Cam.CFrame.Position,Cam.CFrame.Position+nl)
-            aimLockUntil=now+CFG.AimLockDuration
-        end
-    else
-        if now>aimLockUntil then aimTarget=nil; prevTargetHP=nil end
-    end
-end
-
--- ══════════════════════════════════════════════════════════
--- EVENT HOOKS & RENDER LOOP
--- ══════════════════════════════════════════════════════════
 local function setupPlayer(plr)
     if plr==LP then return end
-    plr.CharacterAdded:Connect(function(char) task.wait(0.5); safe(createESPFor,char,true) end)
-    if plr.Character then safe(createESPFor, plr.Character, true) end
+    plr.CharacterAdded:Connect(function(char) task.wait(0.5); pcall(createESPFor,char,true) end)
+    if plr.Character then pcall(createESPFor, plr.Character, true) end
 end
 Players.PlayerAdded:Connect(setupPlayer)
 Players.PlayerRemoving:Connect(function(plr) if plr.Character then removeESPFor(plr.Character) end end)
@@ -921,171 +647,86 @@ for _,p in pairs(Players:GetPlayers()) do setupPlayer(p) end
 
 Workspace.DescendantAdded:Connect(function(obj)
     if CFG.ESP_Enabled and CFG.ShowNPCs then
-        if obj:IsA("Model") and obj:FindFirstChildOfClass("Humanoid") and isNPC(obj) then safe(createESPFor,obj,false) end
+        if obj:IsA("Model") and obj:FindFirstChildOfClass("Humanoid") and isNPC(obj) then pcall(createESPFor,obj,false) end
     end
 end)
 Workspace.DescendantRemoving:Connect(function(obj)
     if obj:IsA("Model") and Drawings[obj] then removeESPFor(obj) end
 end)
 
-local lastLoot = 0; local LOOT_INT = 0.5; local conn = nil; local Running = false
-
-local function renderFrame()
-    refreshCam(); if not Cam then return end
-    local now = tick()
-    
-    if CFG.ESP_Enabled then safe(updateESP) end
-    
-    if now - lastLoot >= LOOT_INT then
-        lastLoot = now
-        pcall(updateLootCache)
-    end
-    pcall(drawLootLayer)
-    pcall(drawRadar)
-    pcall(updateAim)
-    pcall(updateHitmarkers)
-end
-
-function StartHub()
-    if Running then return end; Running = true
-    connectHitEvent(); ensureHitsound(); applyLighting(); applyNoGrass()
-    if conn then conn:Disconnect() end
-    conn = RunService.Heartbeat:Connect(renderFrame)
-end
-
-function StopHub()
-    Running = false
-    if conn then conn:Disconnect(); conn=nil end
-    if hitConn then pcall(function() hitConn:Disconnect() end); hitConn=nil end
-    for obj in pairs(LootDraw) do killLootDraw(obj) end; LootDraw = {}; LootCache = {}
-    for _,c in ipairs(AttrConns) do pcall(function() c:Disconnect() end) end
-    table.clear(AttrConns); table.clear(WatchedContainers); table.clear(WatchedCorpses)
-    table.clear(OpenedContainers); table.clear(PlayerOpened)
-    for _,conns in pairs(PromptConns) do for _,c in ipairs(conns) do pcall(function() c:Disconnect() end) end end
-    PromptConns = {}
-    for _,entry in ipairs(HM_LINES) do for _,l in ipairs(entry.lines) do l.Visible=false end end
-    HM_LINES = {}; HM_POOL = {}
-    destroyRadarObjs()
-    for i=1,BlipN do pcall(function() Blips[i].obj:Destroy() end) end
-    Blips = {}; BlipN = 0
-    if fovObj then fovObj:Destroy(); fovObj=nil end
-    if origGrassOn ~= nil then
-        local terrain=Workspace:FindFirstChildOfClass("Terrain")
-        if terrain then terrain.Decoration=origGrassOn end; origGrassOn=nil
-    end
-    clearAllESP()
-    applyLighting()
-end
-
 -- ══════════════════════════════════════════════════════════
 -- RAYFIELD GUI
 -- ══════════════════════════════════════════════════════════
-local RF
-do
-    local ok,lib=pcall(function() return loadstring(game:HttpGet("https://sirius.menu/rayfield"))() end)
-    if ok and lib then RF=lib else warn("[OLLIE] Rayfield недоступен"); StartHub(); return end
-end
-
-local Win = RF:CreateWindow({
-    Name="OLLIE HUB v26.0", LoadingTitle="OLLIE HUB",
-    LoadingSubtitle="Full Merge Android/Delta", Theme="Default",
-    ToggleUIKeybind="K", ConfigurationSaving={Enabled=false},
-    Discord={Enabled=false}, KeySystem=false,
+local Win = Rayfield:CreateWindow({
+    Name = "Project Delta — OLLIE ESP",
+    LoadingTitle = "olliE's bench",
+    LoadingSubtitle = "Players · NPCs · Loot",
+    ConfigurationSaving = { Enabled = true, FolderName = "DeltaESP", FileName = "config" },
+    Discord = { Enabled = false },
+    KeySystem = false
 })
 
--- Tab: ESP
-local T_ESP = Win:CreateTab("ESP", "eye")
-T_ESP:CreateSection("General")
-T_ESP:CreateToggle({Name="Enable ESP", CurrentValue=CFG.ESP_Enabled, Flag="ESP_Enabled", Callback=function(s) CFG.ESP_Enabled=s; if s then refreshTargets() else clearAllESP() end end})
-T_ESP:CreateSection("Targets")
-T_ESP:CreateToggle({Name="Players", CurrentValue=CFG.ShowPlayers, Flag="ShowPlayers", Callback=function(s) CFG.ShowPlayers=s; if CFG.ESP_Enabled then refreshTargets() end end})
-T_ESP:CreateToggle({Name="Hostile NPCs Only", CurrentValue=CFG.ShowNPCs, Flag="ShowNPCs", Callback=function(s) CFG.ShowNPCs=s; if CFG.ESP_Enabled then refreshTargets() end end})
-T_ESP:CreateSection("Visuals")
-T_ESP:CreateToggle({Name="Box", CurrentValue=CFG.ShowBox, Flag="Show_Box", Callback=function(s) CFG.ShowBox=s end})
-T_ESP:CreateToggle({Name="Line", CurrentValue=CFG.ShowLine, Flag="Show_Line", Callback=function(s) CFG.ShowLine=s end})
-T_ESP:CreateToggle({Name="Name", CurrentValue=CFG.ShowName, Flag="Show_Name", Callback=function(s) CFG.ShowName=s end})
-T_ESP:CreateToggle({Name="Distance", CurrentValue=CFG.ShowDistance, Flag="Show_Distance", Callback=function(s) CFG.ShowDistance=s end})
-T_ESP:CreateToggle({Name="Health", CurrentValue=CFG.ShowHealth, Flag="Show_Health", Callback=function(s) CFG.ShowHealth=s end})
-T_ESP:CreateSection("Box Scaling")
-T_ESP:CreateToggle({Name="Dynamic Box Size", CurrentValue=CFG.BoxScaling, Flag="Box_Scaling", Callback=function(s) CFG.BoxScaling=s end})
-T_ESP:CreateSlider({Name="Base Box Width", Range={20,100}, Increment=5, CurrentValue=CFG.BaseBoxWidth, Flag="Base_Box_W", Callback=function(v) CFG.BaseBoxWidth=v end})
-T_ESP:CreateSlider({Name="Base Box Height", Range={30,150}, Increment=5, CurrentValue=CFG.BaseBoxHeight, Flag="Base_Box_H", Callback=function(v) CFG.BaseBoxHeight=v end})
-T_ESP:CreateSection("Name Background")
-T_ESP:CreateToggle({Name="Show Background", CurrentValue=CFG.NameBackground, Flag="Name_BG", Callback=function(s) CFG.NameBackground=s end})
-T_ESP:CreateSlider({Name="Background Transparency", Range={0,1}, Increment=0.05, CurrentValue=CFG.NameBgTransparency, Flag="Name_BG_Transparency", Callback=function(v) CFG.NameBgTransparency=v end})
-T_ESP:CreateSlider({Name="Background Padding", Range={0,10}, Increment=1, CurrentValue=CFG.NameBgPadding, Flag="Name_BG_Padding", Callback=function(v) CFG.NameBgPadding=v end})
-T_ESP:CreateSection("Player Color")
-T_ESP:CreateColorPicker({Name="Player Color", Color=CFG.PlayerColor, Flag="Player_Color", Callback=function(c) CFG.PlayerColor=c end})
-T_ESP:CreateToggle({Name="Player RGB", CurrentValue=CFG.PlayerRGB, Flag="Player_RGB", Callback=function(s) CFG.PlayerRGB=s end})
-T_ESP:CreateSlider({Name="Player RGB Speed", Range={0.1,5}, Increment=0.1, CurrentValue=CFG.PlayerRGBSpeed, Flag="Player_RGB_Speed", Callback=function(v) CFG.PlayerRGBSpeed=v end})
-T_ESP:CreateSection("NPC Color")
-T_ESP:CreateColorPicker({Name="NPC Color", Color=CFG.NPCColor, Flag="NPC_Color", Callback=function(c) CFG.NPCColor=c end})
-T_ESP:CreateToggle({Name="NPC RGB", CurrentValue=CFG.NPCRGB, Flag="NPC_RGB", Callback=function(s) CFG.NPCRGB=s end})
-T_ESP:CreateSlider({Name="NPC RGB Speed", Range={0.1,5}, Increment=0.1, CurrentValue=CFG.NPCRGBSpeed, Flag="NPC_RGB_Speed", Callback=function(v) CFG.NPCRGBSpeed=v end})
-T_ESP:CreateSlider({Name="Max Distance", Range={100,10000}, Increment=100, Suffix="studs", CurrentValue=CFG.MaxDistance, Flag="Max_Distance", Callback=function(v) CFG.MaxDistance=v end})
+local ESPTab = Win:CreateTab("ESP", 4483362458)
+local LootTab = Win:CreateTab("Loot", 4483362458)
 
--- Tab: Loot
-local T_Loot = Win:CreateTab("Loot", "box")
-T_Loot:CreateSection("Containers")
-T_Loot:CreateToggle({Name="ESP Containers", CurrentValue=CFG.ShowContainers, Flag="ShowContainers", Callback=function(v) CFG.ShowContainers=v end})
-T_Loot:CreateToggle({Name="Military", CurrentValue=CFG.ShowMilitary, Flag="ShowMilitary", Callback=function(v) CFG.ShowMilitary=v end})
-T_Loot:CreateToggle({Name="Medical/Food", CurrentValue=CFG.ShowMedical, Flag="ShowMedical", Callback=function(v) CFG.ShowMedical=v end})
-T_Loot:CreateToggle({Name="Hidden", CurrentValue=CFG.ShowHidden, Flag="ShowHidden", Callback=function(v) CFG.ShowHidden=v end})
-T_Loot:CreateToggle({Name="Other", CurrentValue=CFG.ShowOther, Flag="ShowOther", Callback=function(v) CFG.ShowOther=v end})
-T_Loot:CreateToggle({Name="Hide Opened", CurrentValue=CFG.RemoveWhenOpened, Flag="RemoveWhenOpened", Callback=function(v) CFG.RemoveWhenOpened=v end})
-T_Loot:CreateSlider({Name="Dot Size", Range={3,14}, Increment=1, CurrentValue=CFG.LootDotRadius, Flag="LootDotRadius", Callback=function(v) CFG.LootDotRadius=v end})
-T_Loot:CreateSlider({Name="Max Distance", Range={50,600}, Increment=25, Suffix="st", CurrentValue=CFG.LootMaxDist, Flag="LootMaxDist", Callback=function(v) CFG.LootMaxDist=v end})
-T_Loot:CreateSlider({Name="Max Visible", Range={10,120}, Increment=5, CurrentValue=CFG.MaxLootVisible, Flag="MaxLootVisible", Callback=function(v) CFG.MaxLootVisible=v end})
-T_Loot:CreateSection("Other Loot")
-T_Loot:CreateToggle({Name="Corpses", CurrentValue=CFG.ShowCorpses, Flag="ShowCorpses", Callback=function(v) CFG.ShowCorpses=v end})
-T_Loot:CreateToggle({Name="Drops", CurrentValue=CFG.ShowDrops, Flag="ShowDrops", Callback=function(v) CFG.ShowDrops=v end})
-T_Loot:CreateToggle({Name="Exits", CurrentValue=CFG.ShowExits, Flag="ShowExits", Callback=function(v) CFG.ShowExits=v end})
-T_Loot:CreateToggle({Name="Quests", CurrentValue=CFG.ShowQuests, Flag="ShowQuests", Callback=function(v) CFG.ShowQuests=v end})
+-- ESP Tab
+ESPTab:CreateSection("General")
+ESPTab:CreateToggle({ Name = "Enable ESP", CurrentValue = false, Flag = "ESP_Enabled", Callback = function(state)
+    CFG.ESP_Enabled = state
+    if state then refreshTargets() else clearAllESP() end
+end })
 
--- Tab: Combat (Aimbot + Hitmarker)
-local T_Combat = Win:CreateTab("Combat", "crosshair")
-T_Combat:CreateSection("Aimbot (RMB)")
-T_Combat:CreateToggle({Name="Enable Aimbot", CurrentValue=CFG.AimOn, Flag="AimOn", Callback=function(v) CFG.AimOn=v; if not v and fovObj then fovObj:Destroy(); fovObj=nil end end})
-T_Combat:CreateToggle({Name="Show FOV Circle", CurrentValue=CFG.ShowFOVCircle, Flag="ShowFOVCircle", Callback=function(v) CFG.ShowFOVCircle=v; if not v and fovObj then fovObj:Destroy(); fovObj=nil end end})
-T_Combat:CreateToggle({Name="Target Players", CurrentValue=CFG.AimPlayers, Flag="AimPlayers", Callback=function(v) CFG.AimPlayers=v end})
-T_Combat:CreateToggle({Name="Target NPCs", CurrentValue=CFG.AimNPCs, Flag="AimNPCs", Callback=function(v) CFG.AimNPCs=v end})
-T_Combat:CreateToggle({Name="Prediction", CurrentValue=CFG.AimPrediction, Flag="AimPrediction", Callback=function(v) CFG.AimPrediction=v end})
-T_Combat:CreateSlider({Name="Speed", Range={1,10}, Increment=1, CurrentValue=math.max(1,math.floor(CFG.AimSpeed*20)), Flag="AimSpeed", Callback=function(v) CFG.AimSpeed=v/20 end})
-T_Combat:CreateSlider({Name="Smoothing", Range={1,20}, Increment=1, CurrentValue=CFG.AimSmoothing, Flag="AimSmoothing", Callback=function(v) CFG.AimSmoothing=v end})
-T_Combat:CreateSlider({Name="FOV", Range={30,350}, Increment=5, CurrentValue=CFG.AimFOV, Flag="AimFOV", Callback=function(v) CFG.AimFOV=v end})
-T_Combat:CreateSlider({Name="Lock sec", Range={1,20}, Increment=1, CurrentValue=math.floor(CFG.AimLockDuration*10), Flag="AimLockDuration", Callback=function(v) CFG.AimLockDuration=v/10 end})
-T_Combat:CreateDropdown({Name="Body Part", Options={"Head","UpperTorso","Torso","HumanoidRootPart"}, CurrentOption={CFG.AimPart}, Flag="AimPart", Callback=function(v) CFG.AimPart=v[1]; aimTarget=nil end})
-T_Combat:CreateSection("Hitmarker")
-T_Combat:CreateToggle({Name="Hitmarker", CurrentValue=CFG.ShowHitmarker, Flag="ShowHitmarker", Callback=function(v) CFG.ShowHitmarker=v end})
-T_Combat:CreateToggle({Name="Hitsound", CurrentValue=CFG.ShowHitsound, Flag="ShowHitsound", Callback=function(v) CFG.ShowHitsound=v end})
-T_Combat:CreateSlider({Name="Size", Range={5,30}, Increment=1, CurrentValue=CFG.HitmarkerSize, Flag="HitmarkerSize", Callback=function(v) CFG.HitmarkerSize=v end})
-T_Combat:CreateSlider({Name="Time x0.1s", Range={1,20}, Increment=1, CurrentValue=math.floor(CFG.HitmarkerTime*10), Flag="HitmarkerTime", Callback=function(v) CFG.HitmarkerTime=v/10 end})
-T_Combat:CreateSlider({Name="Volume", Range={0,10}, Increment=1, CurrentValue=math.floor(CFG.HitsoundVol*10), Flag="HitsoundVol", Callback=function(v) CFG.HitsoundVol=v/10 end})
+ESPTab:CreateSection("Targets")
+ESPTab:CreateToggle({ Name = "Players", CurrentValue = true, Flag = "Show_Players", Callback = function(s)
+    CFG.ShowPlayers = s
+    if CFG.ESP_Enabled then refreshTargets() end
+end })
+ESPTab:CreateToggle({ Name = "Hostile NPCs Only", CurrentValue = true, Flag = "Show_NPCs", Callback = function(s)
+    CFG.ShowNPCs = s
+    if CFG.ESP_Enabled then refreshTargets() end
+end })
 
--- Tab: Radar
-local T_Radar = Win:CreateTab("Radar", "radar")
-T_Radar:CreateToggle({Name="Radar", CurrentValue=CFG.RadarOn, Flag="RadarOn", Callback=function(v) CFG.RadarOn=v end})
-T_Radar:CreateSlider({Name="Size", Range={100,280}, Increment=10, CurrentValue=CFG.RadarSize, Flag="RadarSize", Callback=function(v) CFG.RadarSize=v end})
-T_Radar:CreateSlider({Name="Range", Range={100,700}, Increment=25, Suffix="st", CurrentValue=CFG.RadarRange, Flag="RadarRange", Callback=function(v) CFG.RadarRange=v end})
-T_Radar:CreateDropdown({Name="Position", Options={"TopRight","TopLeft","BottomRight"}, CurrentOption={CFG.RadarPos}, Flag="RadarPos", Callback=function(v) CFG.RadarPos=v[1] end})
+ESPTab:CreateSection("Visuals")
+ESPTab:CreateToggle({ Name = "Box", CurrentValue = true, Flag = "Show_Box", Callback = function(s) CFG.ShowBox = s end })
+ESPTab:CreateToggle({ Name = "Line", CurrentValue = true, Flag = "Show_Line", Callback = function(s) CFG.ShowLine = s end })
+ESPTab:CreateToggle({ Name = "Name", CurrentValue = true, Flag = "Show_Name", Callback = function(s) CFG.ShowName = s end })
+ESPTab:CreateToggle({ Name = "Distance", CurrentValue = true, Flag = "Show_Distance", Callback = function(s) CFG.ShowDistance = s end })
+ESPTab:CreateToggle({ Name = "Health", CurrentValue = true, Flag = "Show_Health", Callback = function(s) CFG.ShowHealth = s end })
 
--- Tab: Visual
-local T_Visual = Win:CreateTab("Visual", "sun")
-T_Visual:CreateToggle({Name="Fullbright", CurrentValue=CFG.Fullbright, Flag="Fullbright", Callback=function(v) CFG.Fullbright=v; if v then CFG.NightMode=false end; applyLighting() end})
-T_Visual:CreateToggle({Name="Night Mode", CurrentValue=CFG.NightMode, Flag="NightMode", Callback=function(v) CFG.NightMode=v; if v then CFG.Fullbright=false end; applyLighting() end})
-T_Visual:CreateToggle({Name="No Fog", CurrentValue=CFG.NoFog, Flag="NoFog", Callback=function(v) CFG.NoFog=v; applyLighting() end})
-T_Visual:CreateToggle({Name="No Grass", CurrentValue=CFG.NoGrass, Flag="NoGrass", Callback=function(v) CFG.NoGrass=v; applyNoGrass() end})
+ESPTab:CreateSection("Box Scaling")
+ESPTab:CreateToggle({ Name = "Dynamic Box Size", CurrentValue = true, Flag = "Box_Scaling", Callback = function(s) CFG.BoxScaling = s end })
+ESPTab:CreateSlider({ Name = "Base Box Width", Range = {20, 100}, Increment = 5, CurrentValue = 40, Flag = "Base_Box_W", Callback = function(v) CFG.BaseBoxWidth = v end })
+ESPTab:CreateSlider({ Name = "Base Box Height", Range = {30, 150}, Increment = 5, CurrentValue = 70, Flag = "Base_Box_H", Callback = function(v) CFG.BaseBoxHeight = v end })
 
--- Tab: Main
-local T_Main = Win:CreateTab("Main", "home")
-T_Main:CreateSection("Control")
-T_Main:CreateButton({Name="Start", Callback=function() StartHub() end})
-T_Main:CreateButton({Name="Stop", Callback=function() StopHub() end})
-T_Main:CreateButton({Name="Refresh Price Map", Callback=function() end})
-T_Main:CreateSection("Info")
-T_Main:CreateLabel("OLLIE HUB v26.0 — Full Merge")
-T_Main:CreateLabel("ESP: Players & Hostile NPCs")
-T_Main:CreateLabel("Loot: Containers, Drops, Exits")
-T_Main:CreateLabel("Aimbot: RMB to lock")
+ESPTab:CreateSection("Name Background")
+ESPTab:CreateToggle({ Name = "Show Background", CurrentValue = true, Flag = "Name_BG", Callback = function(s) CFG.NameBackground = s end })
+ESPTab:CreateSlider({ Name = "Transparency", Range = {0, 1}, Increment = 0.05, CurrentValue = 0.5, Flag = "Name_BG_Transparency", Callback = function(v) CFG.NameBgTransparency = v end })
+ESPTab:CreateSlider({ Name = "Padding", Range = {0, 10}, Increment = 1, CurrentValue = 3, Flag = "Name_BG_Padding", Callback = function(v) CFG.NameBgPadding = v end })
 
-StartHub()
+ESPTab:CreateSection("Player Color")
+ESPTab:CreateColorPicker({ Name = "Player Color", Color = Color3.fromRGB(0, 255, 127), Flag = "Player_Color", Callback = function(c) CFG.PlayerColor = c end })
+ESPTab:CreateToggle({ Name = "Player RGB", CurrentValue = false, Flag = "Player_RGB", Callback = function(s) CFG.PlayerRGB = s end })
+ESPTab:CreateSlider({ Name = "Player RGB Speed", Range = {0.1, 5}, Increment = 0.1, CurrentValue = 1, Flag = "Player_RGB_Speed", Callback = function(v) CFG.PlayerRGBSpeed = v end })
+
+ESPTab:CreateSection("NPC Color")
+ESPTab:CreateColorPicker({ Name = "NPC Color", Color = Color3.fromRGB(255, 165, 0), Flag = "NPC_Color", Callback = function(c) CFG.NPCColor = c end })
+ESPTab:CreateToggle({ Name = "NPC RGB", CurrentValue = false, Flag = "NPC_RGB", Callback = function(s) CFG.NPCRGB = s end })
+ESPTab:CreateSlider({ Name = "NPC RGB Speed", Range = {0.1, 5}, Increment = 0.1, CurrentValue = 1, Flag = "NPC_RGB_Speed", Callback = function(v) CFG.NPCRGBSpeed = v end })
+
+ESPTab:CreateSlider({ Name = "Max Distance", Range = {100, 10000}, Increment = 100, Suffix = "studs", CurrentValue = 5000, Flag = "Max_Distance", Callback = function(v) CFG.MaxDistance = v end })
+
+-- Loot Tab
+LootTab:CreateSection("General")
+LootTab:CreateToggle({ Name = "Enable Loot ESP", CurrentValue = true, Flag = "Loot_Enabled", Callback = function(s) CFG.LootEnabled = s end })
+LootTab:CreateSlider({ Name = "Loot Max Distance", Range = {50, 1000}, Increment = 10, Suffix = "studs", CurrentValue = 300, Flag = "Loot_MaxDist", Callback = function(v) CFG.LootMaxDist = v end })
+LootTab:CreateSection("Filters")
+LootTab:CreateToggle({ Name = "Containers", CurrentValue = true, Flag = "Show_Containers", Callback = function(s) CFG.ShowContainers = s end })
+LootTab:CreateToggle({ Name = "Corpses", CurrentValue = true, Flag = "Show_Corpses", Callback = function(s) CFG.ShowCorpses = s end })
+LootTab:CreateToggle({ Name = "Drops", CurrentValue = true, Flag = "Show_Drops", Callback = function(s) CFG.ShowDrops = s end })
+LootTab:CreateToggle({ Name = "Exits", CurrentValue = true, Flag = "Show_Exits", Callback = function(s) CFG.ShowExits = s end })
+LootTab:CreateToggle({ Name = "Quests", CurrentValue = true, Flag = "Show_Quests", Callback = function(s) CFG.ShowQuests = s end })
+LootTab:CreateToggle({ Name = "Military", CurrentValue = true, Flag = "Show_Military", Callback = function(s) CFG.ShowMilitary = s end })
+LootTab:CreateToggle({ Name = "Medical", CurrentValue = true, Flag = "Show_Medical", Callback = function(s) CFG.ShowMedical = s end })
+LootTab:CreateToggle({ Name = "Hidden", CurrentValue = true, Flag = "Show_Hidden", Callback = function(s) CFG.ShowHidden = s end })
+LootTab:CreateToggle({ Name = "Other", CurrentValue = true, Flag = "Show_Other", Callback = function(s) CFG.ShowOther = s end })
+LootTab:CreateToggle({ Name = "Remove When Opened", CurrentValue = true, Flag = "Remove_When_Opened", Callback = function(s) CFG.RemoveWhenOpened = s end })
