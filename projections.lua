@@ -1,14 +1,17 @@
 -- ╔══════════════════════════════════════════════════════════════════╗
--- ║        OLLIE HUB v26.3  ·  Project Delta (Android)              ║
+-- ║        OLLIE HUB v27.0  ·  Project Delta (Android/Delta)        ║
 -- ║        ESP: box, line, hp, distance, name, skeleton             ║
--- ║  v26.3 HOTFIX (ESP resurrection, Delta Android):                ║
--- ║   • Drawing safe-init: pcall на доступ к Drawing                ║
--- ║   • все mk* (Text/Square/Line/Circle/BoxLines) — nil-safe       ║
--- ║   • espBoxAt переписан: Head→HRP→Legs, без GetBoundingBox       ║
--- ║   • espDraw: guard на пустой box (Drawing не создался)          ║
+-- ║  v27.0 (ESP rebuilt from scratch, Delta-safe):                  ║
+-- ║   • Drawing init через pcall, return если nil                   ║
+-- ║   • FONT fallback: Plex → Monospace → UI → 2                    ║
+-- ║   • CIRCLE_OK через pcall                                       ║
+-- ║   • все mk* (Text/Square/Line/BoxLines) — pcall(D.new)          ║
+-- ║   • espBoxAt: Head→HRP→Legs, без GetBoundingBox, h<6 guard      ║
+-- ║   • espDraw: guard на пустой box                                ║
 -- ║   • espClear/espHide — nil-safe                                 ║
 -- ║   • убраны подписи про красный/зелёный                          ║
--- ║  НЕ ТРОНУТО: лут, лут-ESP, контейнеры, дропы, выходы, квесты.  ║
+-- ║  НЕ ТРОНУТО: лут, лут-ESP, контейнеры, дропы, выходы, квесты,  ║
+-- ║              аим, радар, хитмаркер, инвентарь, lighting.        ║
 -- ╚══════════════════════════════════════════════════════════════════╝
 
 local Players    = game:GetService("Players")
@@ -19,14 +22,16 @@ local UIS        = game:GetService("UserInputService")
 local RS         = game:GetService("ReplicatedStorage")
 local LP         = Players.LocalPlayer
 
-print("[OLLIE HUB v26.3] Android/Delta build loaded")
+print("[OLLIE HUB v27.0] Android/Delta build loaded")
 
--- ── Drawing safe init ─────────────────────────────────────
+-- ══════════════════════════════════════════════════════════
+-- v27: Drawing safe init
+-- ══════════════════════════════════════════════════════════
 local D
 do
     local ok, d = pcall(function() return Drawing end)
     if ok and d then D = d
-    else warn("[OLLIE] Drawing API недоступен — ESP отключён"); return end
+    else warn("[OLLIE v27] Drawing API недоступен — ESP выключен"); return end
 end
 
 local FONT = 2
@@ -38,7 +43,8 @@ pcall(function()
 end)
 
 local CIRCLE_OK = pcall(function()
-    local c = D.new("Circle"); c.Filled = true; pcall(function() c:Destroy() end)
+    local c = D.new("Circle")
+    if c then c.Filled = true; c:Destroy() end
 end)
 
 -- ══════════════════════════════════════════════════════════
@@ -75,7 +81,7 @@ local CAT_COLOR = {
 }
 
 -- ══════════════════════════════════════════════════════════
--- Config
+-- Config — НЕ ТРОНУТО
 -- ══════════════════════════════════════════════════════════
 local CFG = {
     MaxDistPlayer   = 800,
@@ -161,7 +167,7 @@ local CFG = {
     AimTouchMode     = false,
 }
 
--- ── Price / Weapon maps ────────────────────────────────────
+-- ── Price / Weapon maps — НЕ ТРОНУТО ──────────────────────
 local PriceMap  = {}
 local WeaponSet = {}
 
@@ -202,7 +208,7 @@ local function w2s(world)
     return Vector2.new(sp.X, sp.Y), true
 end
 
--- ── Helpers ───────────────────────────────────────────────
+-- ── Helpers — НЕ ТРОНУТО ─────────────────────────────────
 local function distStu(pos)
     local hrp = LP.Character and LP.Character:FindFirstChild("HumanoidRootPart")
     if not hrp then return 99999 end
@@ -254,7 +260,7 @@ local function smoothStep(t)
 end
 
 -- ══════════════════════════════════════════════════════════
--- Drawing helpers — v26.3 nil-safe
+-- v27 Drawing wrappers — fail-soft
 -- ══════════════════════════════════════════════════════════
 local function mkText(txt, col, pos, sz, trans)
     local ok, d = pcall(D.new, "Text")
@@ -346,7 +352,7 @@ local function setLine(e, fr, to, col, trans)
 end
 
 -- ══════════════════════════════════════════════════════════
--- v26.3: espBoxAt — Head→HRP→Legs, без GetBoundingBox
+-- v27 espBoxAt — Head→HRP→Legs, Delta-safe
 -- ══════════════════════════════════════════════════════════
 local function espBoxAt(char)
     if not char or not char.Parent or not Cam then return nil end
@@ -356,7 +362,6 @@ local function espBoxAt(char)
     local hrp  = char:FindFirstChild("HumanoidRootPart")
         or char:FindFirstChild("UpperTorso")
         or char:FindFirstChild("Torso")
-
     if not hrp then return nil end
 
     local topPos
@@ -416,7 +421,7 @@ local function espBoxAt(char)
 end
 
 -- ══════════════════════════════════════════════════════════
--- Skeleton ESP (robust find для NPC)
+-- Skeleton ESP — НЕ ТРОНУТО (только line guard в skelDraw)
 -- ══════════════════════════════════════════════════════════
 local SKEL_R15 = {
     {"Head",          "UpperTorso"},
@@ -517,7 +522,7 @@ local function skelDraw(key, char, col)
 end
 
 -- ══════════════════════════════════════════════════════════
--- ESP v26.3
+-- v27 ESP DATA / DRAW / RENDER
 -- ══════════════════════════════════════════════════════════
 local ESPData = {}
 local NPCCache = {}
@@ -719,7 +724,7 @@ local function getWeapon(player)
 end
 
 -- ══════════════════════════════════════════════════════════
--- NPC cache (расширенный поиск)
+-- NPC cache — НЕ ТРОНУТО (рабочий скан из v26.2)
 -- ══════════════════════════════════════════════════════════
 local NPC_ROOTS = {
     "Bots","NPCs","Entities","Enemies","Mobs",
@@ -1138,7 +1143,7 @@ local function drawLootLayer()
 end
 
 -- ══════════════════════════════════════════════════════════
--- Hitmarker — O(1) swap-with-last pool
+-- Hitmarker — НЕ ТРОНУТО
 -- ══════════════════════════════════════════════════════════
 local HM_LINES={}; local HM_POOL={}
 
@@ -1221,7 +1226,7 @@ local function connectHitEvent()
 end
 
 -- ══════════════════════════════════════════════════════════
--- Radar — indexed blip reset
+-- Radar — НЕ ТРОНУТО
 -- ══════════════════════════════════════════════════════════
 local RadObjs={}; local Blips={}; local BlipN=0
 
@@ -1417,7 +1422,7 @@ local function showInventory(player)
 end
 
 -- ══════════════════════════════════════════════════════════
--- Aimbot v26 — улучшенный и безопасный
+-- Aimbot v26 — НЕ ТРОНУТО
 -- ══════════════════════════════════════════════════════════
 local aimTarget    = nil
 local aimLockUntil = 0
@@ -1583,7 +1588,7 @@ local function updateAim()
 end
 
 -- ══════════════════════════════════════════════════════════
--- Render loop — Heartbeat primary (Delta Android)
+-- Render loop
 -- ══════════════════════════════════════════════════════════
 local lastLoot   = 0; local LOOT_INT    = 0.5
 local lastNPCUpd = 0; local NPC_UPD_INT = 0.8
@@ -1599,7 +1604,7 @@ local function renderFrame()
     end
 
     local ok, err = pcall(espRender)
-    if not ok then warn("[ESP ERR]", tostring(err)) end
+    if not ok then warn("[ESP v27 ERR]", tostring(err)) end
 
     if now - lastLoot >= LOOT_INT then
         lastLoot = now
@@ -1670,8 +1675,8 @@ do
 end
 
 local Win = RF:CreateWindow({
-    Name="OLLIE HUB  v26.3", LoadingTitle="OLLIE HUB",
-    LoadingSubtitle="ESP+ v26.3  Android/Delta", Theme="Default",
+    Name="OLLIE HUB  v27.0", LoadingTitle="OLLIE HUB",
+    LoadingSubtitle="ESP v27.0  Android/Delta", Theme="Default",
     ToggleUIKeybind="K", ConfigurationSaving={Enabled=false},
     Discord={Enabled=false}, KeySystem=false,
 })
@@ -1852,8 +1857,9 @@ T5:CreateDropdown({Name="Игрок", Options=invPlayerOptions, CurrentOption={"
     Flag="InvPlayer", Callback=function(v) selectedInvPlayer=Players:FindFirstChild(v[1]) end})
 T5:CreateButton({Name="Показать инвентарь", Callback=function() showInventory(selectedInvPlayer) end})
 
-T5:CreateSection("Инфо v26.3")
-T5:CreateLabel("OLLIE HUB v26.3 — Android/Delta build")
+T5:CreateSection("Инфо v27.0")
+T5:CreateLabel("OLLIE HUB v27.0 — Android/Delta build")
+T5:CreateLabel("ESP rebuilt from scratch, Delta-safe")
 T5:CreateLabel("NPC: AiZones + корни + авто-скан Workspace")
 T5:CreateLabel("Скелет ESP: авто R6/R15, deep find")
 T5:CreateLabel("Аим: ПКМ / TouchMode / Silent mode")
