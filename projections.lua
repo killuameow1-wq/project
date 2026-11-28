@@ -1,15 +1,11 @@
 -- ╔══════════════════════════════════════════════════════════════════╗
--- ║        OLLIE HUB v27.1  ·  Project Delta (Android/Delta)        ║
--- ║        ESP: box, line, hp, distance, name, skeleton             ║
--- ║  v27.1 (по скрину olivia):                                      ║
--- ║   • Убраны тумблеры ShowPlayers/ShowNPCs из GUI                 ║
--- ║   • ESP на игроков и ботов — всегда включён                     ║
--- ║   • espBoxAt: добавлен fallback на GetBoundingBox               ║
--- ║   • espBoxAt: расширен поиск ног (LowerLeg, Foot, Leg)          ║
--- ║   • hpBg: прозрачность 0.7 (было 0.5, слишком чёрный)           ║
--- ║   • espDraw: если box == nil, всё равно создаёт объекты (скрыто)║
--- ║  НЕ ТРОНУТО: лут, контейнеры, дропы, выходы, квесты, аим,      ║
--- ║              радар, хитмаркер, инвентарь, lighting.             ║
+-- ║        OLLIE HUB v27.2  ·  Project Delta (Android/Delta)        ║
+-- ║        ESP: box, hp, distance, name, skeleton                   ║
+-- ║  v27.2:                                                         ║
+-- ║   • ПОЛНОСТЬЮ УДАЛЕНЫ линии (ShowLines, ColLine, d.line)        ║
+-- ║   • Убран тумблер "Линии" из GUI                                ║
+-- ║   • espDraw больше не рисует setLine(d.line, ...)               ║
+-- ║  НЕ ТРОНУТО: лут, контейнеры, аим, радар, хитмаркер, скелет.   ║
 -- ╚══════════════════════════════════════════════════════════════════╝
 
 local Players    = game:GetService("Players")
@@ -20,7 +16,7 @@ local UIS        = game:GetService("UserInputService")
 local RS         = game:GetService("ReplicatedStorage")
 local LP         = Players.LocalPlayer
 
-print("[OLLIE HUB v27.1] Android/Delta build loaded")
+print("[OLLIE HUB v27.2] Android/Delta build loaded")
 
 -- ══════════════════════════════════════════════════════════
 -- Drawing safe init
@@ -79,31 +75,27 @@ local CAT_COLOR = {
 }
 
 -- ══════════════════════════════════════════════════════════
--- Config — НЕ ТРОНУТО (кроме ShowPlayers/ShowNPCs — убраны из GUI)
+-- Config — ShowLines и ColLine удалены
 -- ══════════════════════════════════════════════════════════
 local CFG = {
     MaxDistPlayer   = 800,
     MaxDistNPC      = 800,
-    ShowPlayers     = true,   -- всегда true, убрано из GUI
-    ShowNPCs        = true,   -- всегда true, убрано из GUI
     ShowBoxes       = true,
     ShowHP          = true,
     ShowName        = true,
     ShowDistance    = true,
-    ShowLines       = true,
     ShowSkeleton    = false,
 
     ColPlayer       = Color3.fromRGB(255,  60,  60),
     ColNPC          = Color3.fromRGB( 60, 255,  60),
     ColDistText     = Color3.fromRGB(220, 220, 220),
-    ColLine         = Color3.fromRGB(255,   0,   0),
     ColSkeleton     = Color3.fromRGB(255, 180,  60),
 
     BoxThick        = 2,
     HPBarW          = 4,
     TextSize        = 13,
 
-    -- Loot — НЕ ТРОНУТО
+    -- Loot
     LootMaxDist     = 300,
     MaxLootVisible  = 40,
     LootFadeStart   = 0.50,
@@ -146,7 +138,7 @@ local CFG = {
     RadarPos         = "TopRight",
     ColRadar         = Color3.fromRGB(  0, 220, 170),
 
-    -- Aimbot v26
+    -- Aimbot
     AimOn            = false,
     AimFOV           = 120,
     AimSpeed         = 0.14,
@@ -165,7 +157,7 @@ local CFG = {
     AimTouchMode     = false,
 }
 
--- ── Price / Weapon maps — НЕ ТРОНУТО ──────────────────────
+-- ── Price / Weapon maps ──────────────────────────────────
 local PriceMap  = {}
 local WeaponSet = {}
 
@@ -206,7 +198,7 @@ local function w2s(world)
     return Vector2.new(sp.X, sp.Y), true
 end
 
--- ── Helpers — НЕ ТРОНУТО ─────────────────────────────────
+-- ── Helpers ──────────────────────────────────────────────
 local function distStu(pos)
     local hrp = LP.Character and LP.Character:FindFirstChild("HumanoidRootPart")
     if not hrp then return 99999 end
@@ -258,7 +250,7 @@ local function smoothStep(t)
 end
 
 -- ══════════════════════════════════════════════════════════
--- Drawing wrappers — fail-soft
+-- Drawing wrappers
 -- ══════════════════════════════════════════════════════════
 local function mkText(txt, col, pos, sz, trans)
     local ok, d = pcall(D.new, "Text")
@@ -350,7 +342,7 @@ local function setLine(e, fr, to, col, trans)
 end
 
 -- ══════════════════════════════════════════════════════════
--- v27.1 espBoxAt — Head→HRP→Legs + GetBoundingBox fallback
+-- espBoxAt
 -- ══════════════════════════════════════════════════════════
 local function espBoxAt(char)
     if not char or not char.Parent or not Cam then return nil end
@@ -366,7 +358,6 @@ local function espBoxAt(char)
     if head then
         topPos = head.Position + Vector3.new(0, head.Size.Y * 0.5 + 0.15, 0)
     else
-        -- fallback: GetBoundingBox
         local ok, cf, size = pcall(function() return char:GetBoundingBox() end)
         if ok and cf and size then
             topPos = cf.Position + Vector3.new(0, size.Y * 0.5, 0)
@@ -375,7 +366,6 @@ local function espBoxAt(char)
         end
     end
 
-    -- Поиск ног (расширенный)
     local legL = char:FindFirstChild("LeftFoot")
         or char:FindFirstChild("LeftLeg")
         or char:FindFirstChild("LeftLowerLeg")
@@ -396,7 +386,6 @@ local function espBoxAt(char)
     elseif legR then
         botPos = legR.Position - Vector3.new(0, 0.2, 0)
     else
-        -- fallback: GetBoundingBox низ
         local ok, cf, size = pcall(function() return char:GetBoundingBox() end)
         if ok and cf and size then
             botPos = cf.Position - Vector3.new(0, size.Y * 0.5, 0)
@@ -434,7 +423,7 @@ local function espBoxAt(char)
 end
 
 -- ══════════════════════════════════════════════════════════
--- Skeleton ESP — НЕ ТРОНУТО
+-- Skeleton ESP
 -- ══════════════════════════════════════════════════════════
 local SKEL_R15 = {
     {"Head",          "UpperTorso"},
@@ -535,7 +524,7 @@ local function skelDraw(key, char, col)
 end
 
 -- ══════════════════════════════════════════════════════════
--- v27.1 ESP DATA / DRAW / RENDER
+-- ESP DATA / DRAW / RENDER
 -- ══════════════════════════════════════════════════════════
 local ESPData = {}
 local NPCCache = {}
@@ -548,7 +537,7 @@ local function espClear(key)
         kill(d.box)
     end
     kill(d.name); kill(d.dist)
-    kill(d.hpBg); kill(d.hpFill); kill(d.line)
+    kill(d.hpBg); kill(d.hpFill) -- d.line удален
     ESPData[key] = nil
     skelClear(key)
 end
@@ -561,7 +550,7 @@ local function espHide(key)
         hide(d.box)
     end
     hide(d.name); hide(d.dist)
-    hide(d.hpBg); hide(d.hpFill); hide(d.line)
+    hide(d.hpBg); hide(d.hpFill) -- d.line удален
     skelHide(key)
 end
 
@@ -581,7 +570,6 @@ local function espDraw(key, char, hum, dist, color, displayName)
     end
     if hum.Health <= 0 then espClear(key); return end
 
-    -- Если box == nil, всё равно создаём объекты (скрыто), чтобы не дёргать Drawing каждый кадр
     local box = espBoxAt(char)
 
     if not ESPData[key] then
@@ -589,17 +577,15 @@ local function espDraw(key, char, hum, dist, color, displayName)
             box    = mkBoxLines(color, CFG.BoxThick, 0),
             name   = mkText("", color, Vector2.new(), CFG.TextSize, 0),
             dist   = mkText("", CFG.ColDistText, Vector2.new(), CFG.TextSize, 0),
-            -- hpBg: прозрачность 0.7 (было 0.5 — слишком чёрный)
             hpBg   = mkSquare(Color3.new(0,0,0), true, 1, 0.7),
             hpFill = mkSquare(Color3.fromRGB(255,255,0), true, 1, 0),
-            line   = mkLine(CFG.ColLine, 2, 0),
+            -- line удален
         }
     end
     local d = ESPData[key]
     if not d.box or #d.box < 4 then return end
 
     if not box then
-        -- ESP скрыт, если box == nil
         espHide(key)
         return
     end
@@ -642,10 +628,7 @@ local function espDraw(key, char, hum, dist, color, displayName)
         hide(d.hpBg); hide(d.hpFill)
     end
 
-    if CFG.ShowLines then
-        local sb = getScreenBottom()
-        setLine(d.line, sb, Vector2.new(box.cx, box.bot), CFG.ColLine, 0)
-    else hide(d.line) end
+    -- Блок if CFG.ShowLines ... полностью удален
 
     skelDraw(key, char, color)
 end
@@ -654,7 +637,7 @@ local function espRender()
     if not Cam then return end
     local seen = {}
 
-    -- Игроки — всегда (ShowPlayers убран из GUI)
+    -- Игроки (всегда)
     for _, p in ipairs(Players:GetPlayers()) do
         if p == LP then continue end
         if not p.Parent then espClear(p); continue end
@@ -675,7 +658,7 @@ local function espRender()
         end
     end
 
-    -- NPC — всегда (ShowNPCs убран из GUI)
+    -- NPC (всегда)
     for m, data in pairs(NPCCache) do
         if not m or not m.Parent
             or not data.hum or not data.hum.Parent
@@ -704,7 +687,7 @@ local function espRender()
 end
 
 -- ══════════════════════════════════════════════════════════
--- Weapon lookup — НЕ ТРОНУТО
+-- Weapon lookup
 -- ══════════════════════════════════════════════════════════
 local WCache={}; local W_TTL=1.2
 local wCacheLastClean=0; local W_CLEAN_INT=30
@@ -742,7 +725,7 @@ local function getWeapon(player)
 end
 
 -- ══════════════════════════════════════════════════════════
--- NPC cache — НЕ ТРОНУТО
+-- NPC cache
 -- ══════════════════════════════════════════════════════════
 local NPC_ROOTS = {
     "Bots","NPCs","Entities","Enemies","Mobs",
@@ -856,7 +839,7 @@ local function updateNPCCache()
 end
 
 -- ══════════════════════════════════════════════════════════
--- Loot cache + watch — НЕ ТРОНУТО
+-- Loot cache + watch
 -- ══════════════════════════════════════════════════════════
 local LootCache={}
 local LootDraw={}
@@ -1092,7 +1075,7 @@ local function updateLootCache()
 end
 
 -- ══════════════════════════════════════════════════════════
--- Loot drawing — НЕ ТРОНУТО
+-- Loot drawing
 -- ══════════════════════════════════════════════════════════
 local _sortBuf={}
 local _sortN=0
@@ -1161,7 +1144,7 @@ local function drawLootLayer()
 end
 
 -- ══════════════════════════════════════════════════════════
--- Hitmarker — НЕ ТРОНУТО
+-- Hitmarker
 -- ══════════════════════════════════════════════════════════
 local HM_LINES={}; local HM_POOL={}
 
@@ -1244,7 +1227,7 @@ local function connectHitEvent()
 end
 
 -- ══════════════════════════════════════════════════════════
--- Radar — НЕ ТРОНУТО
+-- Radar
 -- ══════════════════════════════════════════════════════════
 local RadObjs={}; local Blips={}; local BlipN=0
 
@@ -1325,7 +1308,6 @@ local function drawRadar()
         if CIRCLE_OK then dot.Radius=(dotR or 3) else dot.Size=Vector2.new((dotR or 3)*2,(dotR or 3)*2) end
         dot.Visible=true
     end
-    -- Игроки / NPC — всегда (убраны проверки ShowPlayers/ShowNPCs)
     for _,p in ipairs(Players:GetPlayers()) do
         if p~=LP then
             local c2=p.Character; local rr=c2 and c2:FindFirstChild("HumanoidRootPart")
@@ -1350,7 +1332,7 @@ local function drawRadar()
 end
 
 -- ══════════════════════════════════════════════════════════
--- Lighting / No Grass — НЕ ТРОНУТО
+-- Lighting / No Grass
 -- ══════════════════════════════════════════════════════════
 local origL={
     Brightness=Lighting.Brightness, FogEnd=Lighting.FogEnd,
@@ -1375,7 +1357,7 @@ local function applyNoGrass()
 end
 
 -- ══════════════════════════════════════════════════════════
--- Inventory Viewer — НЕ ТРОНУТО
+-- Inventory Viewer
 -- ══════════════════════════════════════════════════════════
 local InvGui=nil
 local function showInventory(player)
@@ -1437,7 +1419,7 @@ local function showInventory(player)
 end
 
 -- ══════════════════════════════════════════════════════════
--- Aimbot v26 — НЕ ТРОНУТО
+-- Aimbot
 -- ══════════════════════════════════════════════════════════
 local aimTarget    = nil
 local aimLockUntil = 0
@@ -1690,8 +1672,8 @@ do
 end
 
 local Win = RF:CreateWindow({
-    Name="OLLIE HUB  v27.1", LoadingTitle="OLLIE HUB",
-    LoadingSubtitle="ESP v27.1  Android/Delta", Theme="Default",
+    Name="OLLIE HUB  v27.2", LoadingTitle="OLLIE HUB",
+    LoadingSubtitle="ESP v27.2  Android/Delta", Theme="Default",
     ToggleUIKeybind="K", ConfigurationSaving={Enabled=false},
     Discord={Enabled=false}, KeySystem=false,
 })
@@ -1699,7 +1681,6 @@ local Win = RF:CreateWindow({
 -- ════ Tab: ESP ════
 local T1 = Win:CreateTab("ESP","eye")
 
--- УБРАНЫ тумблеры "Игроки" и "NPC" (всегда включены)
 T1:CreateSection("ESP")
 T1:CreateToggle({Name="Боксы",            CurrentValue=CFG.ShowBoxes,   Flag="ShowBoxes",
     Callback=function(v) CFG.ShowBoxes=v end})
@@ -1709,8 +1690,7 @@ T1:CreateToggle({Name="Дистанция",        CurrentValue=CFG.ShowDistance
     Callback=function(v) CFG.ShowDistance=v end})
 T1:CreateToggle({Name="HP бар",           CurrentValue=CFG.ShowHP,       Flag="ShowHP",
     Callback=function(v) CFG.ShowHP=v end})
-T1:CreateToggle({Name="Линии",            CurrentValue=CFG.ShowLines,    Flag="ShowLines",
-    Callback=function(v) CFG.ShowLines=v end})
+-- Убран тумблер "Линии"
 T1:CreateToggle({Name="Скелет ESP",       CurrentValue=CFG.ShowSkeleton, Flag="ShowSkeleton",
     Callback=function(v) CFG.ShowSkeleton=v
         if not v then
@@ -1869,12 +1849,11 @@ T5:CreateDropdown({Name="Игрок", Options=invPlayerOptions, CurrentOption={"
     Flag="InvPlayer", Callback=function(v) selectedInvPlayer=Players:FindFirstChild(v[1]) end})
 T5:CreateButton({Name="Показать инвентарь", Callback=function() showInventory(selectedInvPlayer) end})
 
-T5:CreateSection("Инфо v27.1")
-T5:CreateLabel("OLLIE HUB v27.1 — Android/Delta build")
+T5:CreateSection("Инфо v27.2")
+T5:CreateLabel("OLLIE HUB v27.2 — Android/Delta build")
 T5:CreateLabel("ESP forced-on (игроки + боты)")
+T5:CreateLabel("Линии полностью удалены")
 T5:CreateLabel("NPC: AiZones + корни + авто-скан Workspace")
-T5:CreateLabel("Скелет ESP: авто R6/R15, deep find")
-T5:CreateLabel("Аим: ПКМ / TouchMode / Silent mode")
 T5:CreateLabel("Toggle UI: K    Aimbot: ПКМ")
 
 StartHub()
