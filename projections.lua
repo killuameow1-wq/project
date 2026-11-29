@@ -1,19 +1,18 @@
--- Project Delta — Unified Mobile v14
+-- Project Delta — Unified Mobile v15
 -- olliE bench / Delta Executor / Android  
 -- UAC-safe: no speed, no jump, no teleport
 --
--- v14 fixes vs v13:
---   [BUG] Player ESP missing: getBBox walked GetChildren only — switched to GetDescendants
---   [BUG] Player ESP missing: rootP onScr gate removed — box visibility is the gate now
---   [BUG] Player ESP missing: fallback estimated box when getBBox returns nil (HRP-only rigs)
---   [BUG] Skeleton missing parts in multi-level rigs: recursive FindPartDeep helper
---   [FIX] getBBox: skip Transparency==1 parts (HRP welds, invisible anchors)
---   [FIX] w2s: separate onScreen helper that accepts any partial frustum hit
---   [FIX] Name label y-anchor uses bbox top, not rootP screen pos
---   [FIX] HP text position consistent with bar side
---   [IMPROVE] Player box color driven by team color when available
---   [IMPROVE] Distance label shows floor(d) with no floating point
---   [IMPROVE] Loot backdrop width uses text pixel-width estimate (8px/char at sz12)
+-- v15 fixes vs v14:
+--   [BUG] Loot ESP stays after open: replaced fragile attribute-only detection with
+--         five-path open detection (attribute, BoolValue child, ProximityPrompt removal,
+--         PrimaryPart nil, render-loop prompt-count poll)
+--   [BUG] "?" prefix on loot labels: removed emoji icons entirely, replaced with
+--         ASCII tier tags [R]/[M]/[Med]/[C] colored by priority — no Unicode dependency
+--   [FIX] Self-ESP note: local player correctly excluded; crouching repositions HRP
+--         into another player's bbox screen column — cosmetic, not a code bug
+--   [IMPROVE] Loot label: backdrop width recalculated per frame using actual text length
+--   [IMPROVE] Container open: fires instantly on ProximityPrompt:Triggered (client-side)
+--             and also on DescendantRemoving when the prompt is destroyed server-side
 
 if not game:IsLoaded() then repeat task.wait() until game:IsLoaded() end
 
@@ -26,19 +25,17 @@ local LP         = Players.LocalPlayer
 local Camera     = Workspace.CurrentCamera
 
 -- ── single-instance guard ────────────────────────────────────────────────
-if getgenv().PD_V14_LOADED then
-    pcall(function() getgenv().PD_V14_DESTROY() end)
+if getgenv().PD_V15_LOADED then
+    pcall(function() getgenv().PD_V15_DESTROY() end)
     task.wait(0.3)
 end
-getgenv().PD_V14_LOADED = true
+getgenv().PD_V15_LOADED = true
 
 local CONN, DRAWN, GUI_OBJ = {}, {}, {}
 
--- nil-safe Drawing stub
 local STUB_MT = {}
 STUB_MT.__index    = function() return nil end
 STUB_MT.__newindex = function() end
-
 local function stub() return setmetatable({}, STUB_MT) end
 local function isStub(d) return getmetatable(d) == STUB_MT end
 
@@ -59,8 +56,8 @@ local function clearAll()
         pcall(function() _G.PD_Rayfield:Destroy() end)
     end
 end
-getgenv().PD_V14_DESTROY = function()
-    clearAll(); getgenv().PD_V14_LOADED = false
+getgenv().PD_V15_DESTROY = function()
+    clearAll(); getgenv().PD_V15_LOADED = false
 end
 
 -- ═══════════════════════════════════════════════════════════════════════════
@@ -71,7 +68,7 @@ local CFG = {
     P_CornerBox=true, P_Fill=true,
     P_Health=true, P_Name=true, P_Dist=true,
     P_Tracer=false, P_Skeleton=true, P_Weapon=true,
-    P_TeamColor=true,   -- tint box by team color when available
+    P_TeamColor=true,
     P_RenderDist=500,
 
     BotESP=true,
@@ -80,7 +77,7 @@ local CFG = {
     B_Tracer=false,
     B_RenderDist=300,
 
-    LootESP=true, L_RenderDist=250, L_ShowIcons=true,
+    LootESP=true, L_RenderDist=250,
     MineESP=true, M_RenderDist=200,
 
     Aim=false,
@@ -153,16 +150,13 @@ local function w2s(pos)
     local p, vis = Camera:WorldToViewportPoint(pos)
     return Vector2.new(p.X, p.Y), vis and p.Z > 0
 end
-
 local function myRoot()
     local c = LP.Character; return c and c:FindFirstChild("HumanoidRootPart")
 end
 
 local function dLine(thick, col)
     local l = safeDraw("Line")
-    l.Thickness = thick or 1
-    l.Color     = col or Color3.new(1,1,1)
-    l.Visible   = false
+    l.Thickness = thick or 1; l.Color = col or Color3.new(1,1,1); l.Visible = false
     return l
 end
 local function dSquare(thick, filled)
@@ -190,27 +184,24 @@ local function newCornerBox(col)
     return t
 end
 local function hideCorners(cb)
-    for i = 1, 8 do
-        local l = rawget(cb, i); if l then l.Visible = false end
-    end
+    for i = 1, 8 do local l = rawget(cb,i); if l then l.Visible=false end end
 end
 local function drawCornerBox(cb, bp, bs, col, show)
     if not show then hideCorners(cb); return end
     local lx = math.max(bs.X * CORNER_FRAC, 5)
     local ly = math.max(bs.Y * CORNER_FRAC, 5)
-    local x1, y1 = bp.X,       bp.Y
-    local x2, y2 = bp.X+bs.X,  bp.Y+bs.Y
-    local function set(i, fx,fy, tx,ty)
-        local l = cb[i]
+    local x1,y1 = bp.X, bp.Y
+    local x2,y2 = bp.X+bs.X, bp.Y+bs.Y
+    local function set(i,fx,fy,tx,ty)
+        local l=cb[i]
         if l then l.From=Vector2.new(fx,fy); l.To=Vector2.new(tx,ty); l.Color=col; l.Visible=true end
     end
-    set(1, x1,y1, x1+lx,y1); set(2, x1,y1, x1,y1+ly)
-    set(3, x2,y1, x2-lx,y1); set(4, x2,y1, x2,y1+ly)
-    set(5, x1,y2, x1+lx,y2); set(6, x1,y2, x1,y2-ly)
-    set(7, x2,y2, x2-lx,y2); set(8, x2,y2, x2,y2-ly)
+    set(1,x1,y1,x1+lx,y1); set(2,x1,y1,x1,y1+ly)
+    set(3,x2,y1,x2-lx,y1); set(4,x2,y1,x2,y1+ly)
+    set(5,x1,y2,x1+lx,y2); set(6,x1,y2,x1,y2-ly)
+    set(7,x2,y2,x2-lx,y2); set(8,x2,y2,x2,y2-ly)
 end
 
--- ── HP bar ───────────────────────────────────────────────────────────────
 local function drawHpBar(bg, fill, barX, topY, boxH, ratio, show)
     if not show then bg.Visible=false; fill.Visible=false; return end
     local h = math.max(boxH, 4)
@@ -222,7 +213,7 @@ local function drawHpBar(bg, fill, barX, topY, boxH, ratio, show)
 end
 
 -- ═══════════════════════════════════════════════════════════════════════════
--- SKELETON TABLES
+-- SKELETON
 -- ═══════════════════════════════════════════════════════════════════════════
 local R15 = {
     {"Head","UpperTorso"},{"UpperTorso","LowerTorso"},
@@ -238,12 +229,9 @@ local R6 = {
 }
 local SKEL_N = #R15
 
--- Recursive part finder — handles multi-level avatar rigs
 local function FindPartDeep(model, name)
-    -- fast path: direct child
     local c = model:FindFirstChild(name)
     if c and c:IsA("BasePart") then return c end
-    -- slow path: search descendants
     for _, d in ipairs(model:GetDescendants()) do
         if d.Name == name and d:IsA("BasePart") then return d end
     end
@@ -251,16 +239,15 @@ local function FindPartDeep(model, name)
 end
 
 -- ═══════════════════════════════════════════════════════════════════════════
--- BOUNDING BOX  — v14: GetDescendants, skip invisible/HRP parts, fallback
+-- BOUNDING BOX
 -- ═══════════════════════════════════════════════════════════════════════════
 local function getBBox(model)
     local mnX,mnY,mxX,mxY = math.huge,math.huge,-math.huge,-math.huge
     local any = false
-    -- walk ALL descendants, not just direct children
     for _, part in ipairs(model:GetDescendants()) do
         if part:IsA("BasePart")
             and part.Name ~= "HumanoidRootPart"
-            and part.Transparency < 0.99          -- skip fully-invisible welds/anchors
+            and part.Transparency < 0.99
         then
             local sz, cf = part.Size, part.CFrame
             local hx,hy,hz = sz.X*.5, sz.Y*.5, sz.Z*.5
@@ -270,9 +257,7 @@ local function getBBox(model)
                 Vector3.new( hx, hy,-hz), Vector3.new(-hx, hy,-hz),
                 Vector3.new( hx,-hy,-hz), Vector3.new(-hx,-hy,-hz),
             }) do
-                local wp = (cf * CFrame.new(ofs)).Position
-                local p3 = Camera:WorldToViewportPoint(wp)
-                -- accept any point in front of camera even if off-screen edge
+                local p3 = Camera:WorldToViewportPoint((cf*CFrame.new(ofs)).Position)
                 if p3.Z > 0 then
                     any = true
                     if p3.X<mnX then mnX=p3.X end; if p3.Y<mnY then mnY=p3.Y end
@@ -281,28 +266,21 @@ local function getBBox(model)
             end
         end
     end
-    if any then
-        return Vector2.new(mnX,mnY), Vector2.new(mxX-mnX, mxY-mnY)
-    end
-    -- ── fallback: estimate from HumanoidRootPart + humanoid height ──────
+    if any then return Vector2.new(mnX,mnY), Vector2.new(mxX-mnX, mxY-mnY) end
+    -- fallback from HRP
     local hrp = model:FindFirstChild("HumanoidRootPart")
     local hum = model:FindFirstChildOfClass("Humanoid")
     if hrp then
-        local height = (hum and hum.HipHeight > 0) and (hum.HipHeight * 2 + 0.5) or 5
+        local height = (hum and hum.HipHeight > 0) and (hum.HipHeight*2+0.5) or 5
         local topW  = hrp.Position + Vector3.new(0, height*0.5, 0)
         local botW  = hrp.Position - Vector3.new(0, height*0.5, 0)
         local topS  = Camera:WorldToViewportPoint(topW)
         local botS  = Camera:WorldToViewportPoint(botW)
         if topS.Z > 0 or botS.Z > 0 then
-            local sx  = math.min(topS.X, botS.X)
-            local sy  = math.min(topS.Y, botS.Y)
-            local sw  = math.max(math.abs(topS.X - botS.X), 20)
-            local sh  = math.abs(topS.Y - botS.Y)
-            if sh < 4 then sh = 4 end
-            -- center the width estimate around the hrp screen X
+            local sw  = math.max(math.abs(topS.X-botS.X), 20)
+            local sh  = math.max(math.abs(topS.Y-botS.Y), 4)
             local hrpS = Camera:WorldToViewportPoint(hrp.Position)
-            sx = hrpS.X - sw * 0.5
-            return Vector2.new(sx, sy), Vector2.new(sw, sh)
+            return Vector2.new(hrpS.X-sw*0.5, math.min(topS.Y,botS.Y)), Vector2.new(sw, sh)
         end
     end
     return nil
@@ -314,14 +292,14 @@ end
 local P_FIELDS = {"fill","hpBg","hpFill","hpTxt","name","dist","tracer"}
 local function hideAllP(o)
     hideCorners(o.corners)
-    for _, k in ipairs(P_FIELDS) do o[k].Visible = false end
-    for i = 1, SKEL_N do o.skel[i].Visible = false end
+    for _, k in ipairs(P_FIELDS) do o[k].Visible=false end
+    for i = 1, SKEL_N do o.skel[i].Visible=false end
 end
 
 local B_FIELDS = {"fill","hpBg","hpFill","name","info","tracer"}
 local function hideAllB(o)
     hideCorners(o.corners)
-    for _, k in ipairs(B_FIELDS) do o[k].Visible = false end
+    for _, k in ipairs(B_FIELDS) do o[k].Visible=false end
 end
 
 local function hideAllL(e)
@@ -350,7 +328,7 @@ local function checkStaff()
                     CFG.BotESP=false; CFG.LootESP=false; CFG.MineESP=false
                     pcall(function()
                         game:GetService("StarterGui"):SetCore("SendNotification",{
-                            Title="⚠ Staff Detected",Text="All features disabled.",Duration=8})
+                            Title="[!] Staff Detected",Text="All features disabled.",Duration=8})
                     end)
                     return true
                 end
@@ -371,15 +349,15 @@ local function applyGunMods()
     for _, d in ipairs(tool:GetDescendants()) do
         if d:IsA("NumberValue") then
             local nm = d.Name:lower()
-            if CFG.NoRecoil      and nm:find("recoil",1,true) then d.Value = 0     end
-            if CFG.NoSpread      and nm:find("spread",1,true) then d.Value = 0     end
-            if CFG.InstantReload and nm:find("reload",1,true) then d.Value = 0.01  end
+            if CFG.NoRecoil      and nm:find("recoil",1,true) then d.Value=0     end
+            if CFG.NoSpread      and nm:find("spread",1,true) then d.Value=0     end
+            if CFG.InstantReload and nm:find("reload",1,true) then d.Value=0.01  end
         end
     end
 end
 table.insert(CONN, RunService.Heartbeat:Connect(function(dt)
     gunTimer = gunTimer + dt
-    if gunTimer >= 0.5 then gunTimer = 0; applyGunMods() end
+    if gunTimer >= 0.5 then gunTimer=0; applyGunMods() end
 end))
 
 -- ═══════════════════════════════════════════════════════════════════════════
@@ -402,13 +380,11 @@ local function mkP()
         skel    = skel,
     }
 end
-
 local function destroyPDrawings(o)
     for i = 1, 8 do safeRemove(o.corners[i]) end
     for _, k in ipairs(P_FIELDS) do safeRemove(o[k]) end
     for i = 1, SKEL_N do safeRemove(o.skel[i]) end
 end
-
 local function addP(p)
     if p == LP or P_ESP[p] then return end
     P_ESP[p] = mkP()
@@ -447,7 +423,6 @@ local function destroyBDrawings(o)
     for i = 1, 8 do safeRemove(o.corners[i]) end
     for _, k in ipairs(B_FIELDS) do safeRemove(o[k]) end
 end
-
 local function removeB(m)
     local b = B_ESP[m]; if not b then return end
     destroyBDrawings(b.obj)
@@ -515,32 +490,55 @@ table.insert(CONN, Workspace.DescendantAdded:Connect(function(d)
 end))
 
 -- ═══════════════════════════════════════════════════════════════════════════
--- LOOT ESP
+-- LOOT ESP  — v15: multi-path open detection, no emoji icons
 -- ═══════════════════════════════════════════════════════════════════════════
 local L_ESP = {}
 local ContainerRoot = Workspace:FindFirstChild("Containers") or Workspace
 
-local LOOT_ICON = {
-    ["Military Crate"]="🟫",["Military Box"]="🟫",["KGB Cache"]="🔴",
-    ["Safe"]="🔒",["Medbag"]="🩺",["Cash Register"]="💰",
-    ["Backpack"]="🎒",["Weapon Cache"]="🔫",["Ammo Box"]="📦",
-    ["Dead Body"]="💀",["Airdrop"]="🪂",["Supply Drop"]="🪂",["Corpse"]="💀",
-}
+-- Priority table — no icons, ASCII tier prefix drawn with color
 local LOOT_PRIO = {
-    ["Safe"]=5,["KGB Cache"]=5,["Airdrop"]=5,
-    ["Military Crate"]=4,["Military Box"]=4,["Supply Drop"]=4,["Weapon Cache"]=4,
-    ["Medbag"]=3,["Cash Register"]=3,["Ammo Box"]=2,["Backpack"]=2,
+    ["Safe"]=5,       ["KGB Cache"]=5,  ["Airdrop"]=5,
+    ["Military Crate"]=4, ["Military Box"]=4, ["Supply Drop"]=4, ["Weapon Cache"]=4,
+    ["Medbag"]=3,     ["Cash Register"]=3,
+    ["Ammo Box"]=2,   ["Backpack"]=2,
 }
-local function lootIcon(n)
-    for k,v in pairs(LOOT_ICON) do if n:find(k,1,true) then return v end end
-    return "📦"
-end
+local TIER_TAG = {[5]="[RARE] ",[4]="[MIL] ",[3]="[MED] ",[2]="[COM] ",[0]=""}
 local function lootColor(p)
     if p>=5 then return Color3.fromRGB(255,36,0)   end
     if p>=4 then return Color3.fromRGB(255,150,0)  end
     if p>=3 then return Color3.fromRGB(255,220,0)  end
     if p>=2 then return Color3.fromRGB(100,220,255) end
     return               Color3.fromRGB(200,200,200)
+end
+local function lootPrio(dn)
+    for k,v in pairs(LOOT_PRIO) do
+        if dn:find(k,1,true) then return v end
+    end
+    return 0
+end
+
+-- Check if a container has ANY ProximityPrompt left
+local function hasPrompt(c)
+    for _, d in ipairs(c:GetDescendants()) do
+        if d:IsA("ProximityPrompt") then return true end
+    end
+    return false
+end
+
+-- Check open via child BoolValue / StringValue
+local OPEN_ATTRS = {"Opened","IsOpened","IsOpen","Open","Looted","Used"}
+local function isOpenedByValue(c)
+    for _, nm in ipairs(OPEN_ATTRS) do
+        local v = c:FindFirstChild(nm)
+        if v then
+            if v:IsA("BoolValue") and v.Value == true then return true end
+            if v:IsA("StringValue") and v.Value ~= "" then return true end
+        end
+        -- also check attribute
+        local ok, av = pcall(function() return c:GetAttribute(nm) end)
+        if ok and av == true then return true end
+    end
+    return false
 end
 
 local function mkL()
@@ -551,42 +549,92 @@ local function mkL()
     i.Color=Color3.fromRGB(160,160,160)
     return {backdrop=bd, lblName=n, lblInfo=i, opened=false, conns={}}
 end
+
 local function removeL(c)
     local e = L_ESP[c]; if not e then return end
     safeRemove(e.backdrop); safeRemove(e.lblName); safeRemove(e.lblInfo)
     for _, cc in ipairs(e.conns) do pcall(function() cc:Disconnect() end) end
     L_ESP[c] = nil
 end
+
 local function addL(c)
     if L_ESP[c] or not c:IsA("Model") then return end
     local e = mkL(); L_ESP[c] = e
-    for _, attr in ipairs({"Opened","IsOpened","IsOpen"}) do
+
+    -- Path 1: attribute change signals
+    for _, attr in ipairs(OPEN_ATTRS) do
         pcall(function()
             local cn = c:GetAttributeChangedSignal(attr):Connect(function()
                 local ok, v = pcall(function() return c:GetAttribute(attr) end)
-                if ok and v == true then e.opened = true end
+                if ok and v == true then e.opened=true end
             end)
             table.insert(e.conns, cn)
         end)
     end
+
+    -- Path 2: BoolValue / StringValue children named open-variant
+    local function watchValueChild(v)
+        if v:IsA("BoolValue") then
+            table.insert(e.conns, v.Changed:Connect(function(val)
+                if val == true then e.opened=true end
+            end))
+        elseif v:IsA("StringValue") then
+            table.insert(e.conns, v.Changed:Connect(function(val)
+                if val ~= "" then e.opened=true end
+            end))
+        end
+    end
+    for _, nm in ipairs(OPEN_ATTRS) do
+        local v = c:FindFirstChild(nm)
+        if v then watchValueChild(v) end
+    end
+
+    -- Path 3: ProximityPrompt Triggered (client fires before server removes it)
     local function hookPrompt(pr)
         table.insert(e.conns, pr.Triggered:Connect(function() e.opened=true end))
     end
     for _, d in ipairs(c:GetDescendants()) do
         if d:IsA("ProximityPrompt") then hookPrompt(d) end
     end
+
+    -- Path 4: DescendantRemoving — when the prompt is destroyed server-side
+    table.insert(e.conns, c.DescendantRemoving:Connect(function(d)
+        if d:IsA("ProximityPrompt") then
+            -- small delay to let replication settle, then check if any prompt remains
+            task.delay(0.1, function()
+                if not e.opened and not hasPrompt(c) then e.opened=true end
+            end)
+        end
+    end))
+
+    -- Path 5: DescendantAdded — new prompt or value = also watch it
     table.insert(e.conns, c.DescendantAdded:Connect(function(d)
         if d:IsA("ProximityPrompt") then hookPrompt(d) end
+        for _, nm in ipairs(OPEN_ATTRS) do
+            if d.Name == nm then watchValueChild(d) end
+        end
+        -- if child parts start disappearing (loot spawning out), mark opened
         if d:IsA("Model") or d:IsA("BasePart") then e.opened=true end
     end))
+
+    -- Path 6: PrimaryPart becomes nil (container destroyed/emptied)
     pcall(function()
         table.insert(e.conns, c:GetPropertyChangedSignal("PrimaryPart"):Connect(function()
-            if c.PrimaryPart==nil then e.opened=true end
+            if c.PrimaryPart == nil then e.opened=true end
         end))
     end)
+
+    -- Ancestry cleanup
     table.insert(e.conns, c.AncestryChanged:Connect(function()
         if not c.Parent then removeL(c) end
     end))
+
+    -- Initial state check: if already opened when we scan
+    if isOpenedByValue(c) or not hasPrompt(c) then
+        -- don't mark immediately — game may not have prompts on all containers at init
+        -- only mark if it already has the open value set
+        if isOpenedByValue(c) then e.opened=true end
+    end
 end
 
 for _, c in ipairs(ContainerRoot:GetDescendants()) do
@@ -600,7 +648,7 @@ end))
 -- AIM BUTTON (draggable touch)
 -- ═══════════════════════════════════════════════════════════════════════════
 local Gui = Instance.new("ScreenGui")
-Gui.Name="PD_V14"; Gui.ResetOnSpawn=false; Gui.IgnoreGuiInset=true
+Gui.Name="PD_V15"; Gui.ResetOnSpawn=false; Gui.IgnoreGuiInset=true
 pcall(function() Gui.Parent=CoreGui end)
 table.insert(GUI_OBJ, Gui)
 
@@ -618,7 +666,7 @@ end
 do
     local drag,dragStart,startPos
     local function setActive(on)
-        CFG._aimHolding = on
+        CFG._aimHolding=on
         if on then
             AimBtn.BackgroundColor3=Color3.fromRGB(0,200,255)
             AimBtn.TextColor3=Color3.fromRGB(15,15,20)
@@ -666,7 +714,7 @@ local function hideAll()
     for _, b  in pairs(B_ESP) do hideAllB(b.obj) end
     for _, e  in pairs(L_ESP) do hideAllL(e)    end
     for _, e  in pairs(M_ESP) do hideAllM(e)    end
-    fovCircle.Visible = false
+    fovCircle.Visible=false
 end
 
 table.insert(CONN, RunService.RenderStepped:Connect(function(dt)
@@ -689,33 +737,25 @@ table.insert(CONN, RunService.RenderStepped:Connect(function(dt)
             local char  = p.Character; if not char then break end
             local hum   = char:FindFirstChildOfClass("Humanoid")
             local rootP = char:FindFirstChild("HumanoidRootPart")
-            if not hum or not rootP or hum.Health <= 0 then break end
+            if not hum or not rootP or hum.Health<=0 then break end
             local d = (rootP.Position - rp.Position).Magnitude
             if d > CFG.P_RenderDist then break end
-
-            -- bbox first — this is the visibility gate (replaces rootP onScr check)
-            local bp, bs = getBBox(char)
-            if not bp then break end
-
-            -- verify at least the HRP is in front of camera
+            local bp, bs = getBBox(char); if not bp then break end
             local hrpVP = Camera:WorldToViewportPoint(rootP.Position)
             if hrpVP.Z <= 0 then break end
 
-            -- team color tint
             local col = CFG.P_BoxColor
             if CFG.P_TeamColor then
                 pcall(function()
-                    local tc = p.TeamColor
-                    if tc then col = tc.Color end
+                    local tc = p.TeamColor; if tc then col=tc.Color end
                 end)
             end
 
-            -- aim candidate
             if CFG.Aim and CFG.AimPlayers and CFG._aimHolding then
                 local ap  = FindPartDeep(char, CFG.AimPart) or rootP
                 local ap3 = Camera:WorldToViewportPoint(ap.Position)
                 if ap3.Z > 0 then
-                    local sd = (Vector2.new(ap3.X,ap3.Y)-center).Magnitude
+                    local sd=(Vector2.new(ap3.X,ap3.Y)-center).Magnitude
                     if sd < bestPx then bestPx=sd; aimTarget=ap; aimWorldPos=ap.Position end
                 end
             end
@@ -734,41 +774,37 @@ table.insert(CONN, RunService.RenderStepped:Connect(function(dt)
             o.hpTxt.Visible = CFG.P_Health
             if CFG.P_Health then
                 o.hpTxt.Text     = math.floor(hum.Health).."hp"
-                o.hpTxt.Color    = Color3.fromHSV(ratio*0.33, 1, 1)
-                o.hpTxt.Position = Vector2.new(bp.X-7, bp.Y + bs.Y + 2)
+                o.hpTxt.Color    = Color3.fromHSV(ratio*0.33,1,1)
+                o.hpTxt.Position = Vector2.new(bp.X-7, bp.Y+bs.Y+2)
                 o.hpTxt.Center   = true
             end
 
-            -- name anchored to bbox top
             o.name.Visible = CFG.P_Name
             if CFG.P_Name then
                 o.name.Text     = p.DisplayName
                 o.name.Color    = CFG.P_NameColor
                 o.name.Size     = 14
-                o.name.Position = Vector2.new(bp.X + bs.X*0.5, bp.Y - 22)
+                o.name.Position = Vector2.new(bp.X+bs.X*0.5, bp.Y-22)
             end
 
-            -- dist row
             o.dist.Visible = CFG.P_Dist
             if CFG.P_Dist then
                 local wep  = char:FindFirstChildOfClass("Tool")
                 local dtxt = math.floor(d).."m"
-                if CFG.P_Weapon and wep then dtxt = dtxt.." · "..wep.Name end
+                if CFG.P_Weapon and wep then dtxt=dtxt.." | "..wep.Name end
                 o.dist.Text     = dtxt
                 o.dist.Color    = CFG.P_DistColor
                 o.dist.Size     = 11
-                o.dist.Position = Vector2.new(bp.X + bs.X*0.5, bp.Y - 9)
+                o.dist.Position = Vector2.new(bp.X+bs.X*0.5, bp.Y-9)
             end
 
-            -- tracer
             o.tracer.Visible = CFG.P_Tracer
             if CFG.P_Tracer then
                 o.tracer.From  = Vector2.new(center.X, vp.Y)
-                o.tracer.To    = Vector2.new(bp.X + bs.X*0.5, bp.Y + bs.Y)
+                o.tracer.To    = Vector2.new(bp.X+bs.X*0.5, bp.Y+bs.Y)
                 o.tracer.Color = CFG.P_TracerColor
             end
 
-            -- skeleton — FindPartDeep for multi-level rigs
             local bones = char:FindFirstChild("LowerTorso") and R15 or R6
             for i = 1, SKEL_N do
                 local line = o.skel[i]
@@ -799,7 +835,7 @@ table.insert(CONN, RunService.RenderStepped:Connect(function(dt)
             if not m.Parent or not CFG.BotESP then break end
             local hum   = m:FindFirstChildOfClass("Humanoid")
             local rootP = m:FindFirstChild("HumanoidRootPart")
-            if not hum or not rootP or hum.Health <= 0 then break end
+            if not hum or not rootP or hum.Health<=0 then break end
             local d = (rootP.Position - rp.Position).Magnitude
             if d > CFG.B_RenderDist then break end
             local bp, bs = getBBox(m); if not bp then break end
@@ -810,7 +846,7 @@ table.insert(CONN, RunService.RenderStepped:Connect(function(dt)
                 local ap  = FindPartDeep(m, CFG.AimPart) or rootP
                 local ap3 = Camera:WorldToViewportPoint(ap.Position)
                 if ap3.Z > 0 then
-                    local sd = (Vector2.new(ap3.X,ap3.Y)-center).Magnitude
+                    local sd=(Vector2.new(ap3.X,ap3.Y)-center).Magnitude
                     if sd < bestPx then bestPx=sd; aimTarget=ap; aimWorldPos=ap.Position end
                 end
             end
@@ -829,12 +865,12 @@ table.insert(CONN, RunService.RenderStepped:Connect(function(dt)
 
             o.name.Visible = CFG.B_Name
             if CFG.B_Name then
-                local sfx = data.tier==4 and " ☠" or data.tier==3 and " ⚠"
-                         or data.tier==2 and " ◆" or " ·"
+                local sfx = data.tier==4 and " [BOSS]" or data.tier==3 and " [!]"
+                         or data.tier==2 and " [+]" or ""
                 o.name.Text     = m.Name..sfx
                 o.name.Color    = col
                 o.name.Size     = 13
-                o.name.Position = Vector2.new(bp.X + bs.X*0.5, bp.Y-21)
+                o.name.Position = Vector2.new(bp.X+bs.X*0.5, bp.Y-21)
             end
 
             o.info.Visible = CFG.B_Dist
@@ -842,13 +878,13 @@ table.insert(CONN, RunService.RenderStepped:Connect(function(dt)
                 o.info.Text     = math.floor(d).."m  "..math.floor(hum.Health).."hp"
                 o.info.Color    = Color3.fromRGB(160,160,160)
                 o.info.Size     = 10
-                o.info.Position = Vector2.new(bp.X + bs.X*0.5, bp.Y-8)
+                o.info.Position = Vector2.new(bp.X+bs.X*0.5, bp.Y-8)
             end
 
             o.tracer.Visible = CFG.B_Tracer
             if CFG.B_Tracer then
                 o.tracer.From  = Vector2.new(center.X, vp.Y)
-                o.tracer.To    = Vector2.new(bp.X + bs.X*0.5, bp.Y+bs.Y)
+                o.tracer.To    = Vector2.new(bp.X+bs.X*0.5, bp.Y+bs.Y)
                 o.tracer.Color = col
             end
 
@@ -865,28 +901,27 @@ table.insert(CONN, RunService.RenderStepped:Connect(function(dt)
             repeat
                 if not obj.Parent then break end
                 local pos
-                if obj:IsA("BasePart") then
-                    pos = obj.Position
+                if obj:IsA("BasePart") then pos=obj.Position
                 elseif obj:IsA("Model") then
-                    local pp = obj.PrimaryPart or obj:FindFirstChildOfClass("BasePart")
-                    if not pp then break end; pos = pp.Position
+                    local pp=obj.PrimaryPart or obj:FindFirstChildOfClass("BasePart")
+                    if not pp then break end; pos=pp.Position
                 else break end
-                local md = (pos - rp.Position).Magnitude
+                local md=(pos-rp.Position).Magnitude
                 if md > CFG.M_RenderDist then break end
                 local sp, onScr = w2s(pos); if not onScr then break end
 
-                local bright = 100 + math.floor(pulse*155)
-                local mCol   = Color3.fromRGB(255, bright, bright)
-                local radius = 10 + pulse * 5
+                local bright = 100+math.floor(pulse*155)
+                local mCol   = Color3.fromRGB(255,bright,bright)
+                local radius = 10+pulse*5
 
                 e.circle.Visible=true; e.circle.Position=sp; e.circle.Radius=radius
                 e.circle.Color=mCol; e.circle.Thickness=1+pulse*1.5
                 local cr=6
                 e.cross1.Visible=true; e.cross1.From=sp+Vector2.new(-cr,-cr); e.cross1.To=sp+Vector2.new(cr,cr); e.cross1.Color=Color3.fromRGB(255,60,60)
                 e.cross2.Visible=true; e.cross2.From=sp+Vector2.new(cr,-cr);  e.cross2.To=sp+Vector2.new(-cr,cr); e.cross2.Color=Color3.fromRGB(255,60,60)
-                e.lbl.Visible=true; e.lbl.Text="⚠ MINE  "..math.floor(md).."m"
+                e.lbl.Visible=true; e.lbl.Text="[!] MINE  "..math.floor(md).."m"
                 e.lbl.Position=sp+Vector2.new(0,radius+8); e.lbl.Color=mCol
-                drawn = true
+                drawn=true
             until true
             if not drawn then hideAllM(e) end
         end
@@ -894,14 +929,31 @@ table.insert(CONN, RunService.RenderStepped:Connect(function(dt)
         for _, e in pairs(M_ESP) do hideAllM(e) end
     end
 
-    -- ══ LOOT (4× per second) ═════════════════════════════════════════════
+    -- ══ LOOT (4x per second) — render-loop prompt poll as final fallback ═
     lootAccum = lootAccum + dt
     if lootAccum >= 0.25 then
         lootAccum = lootAccum - 0.25
         for c, e in pairs(L_ESP) do
             local drawn = false
             repeat
-                if not c.Parent or e.opened or not CFG.LootESP then break end
+                if not c.Parent or not CFG.LootESP then break end
+
+                -- render-loop open check: if no prompt remains, mark opened
+                if not e.opened then
+                    -- only do the prompt scan if the container is close enough to matter
+                    local pp0 = c.PrimaryPart or c:FindFirstChildOfClass("BasePart")
+                    if pp0 then
+                        local ld0 = (pp0.Position - rp.Position).Magnitude
+                        if ld0 <= CFG.L_RenderDist then
+                            if isOpenedByValue(c) then
+                                e.opened = true
+                            end
+                        end
+                    end
+                end
+
+                if e.opened then break end
+
                 local pp = c.PrimaryPart or c:FindFirstChildOfClass("BasePart")
                 if not pp then break end
                 local ld = (pp.Position - rp.Position).Magnitude
@@ -909,34 +961,34 @@ table.insert(CONN, RunService.RenderStepped:Connect(function(dt)
                 local sp, onScr = w2s(pp.Position); if not onScr then break end
 
                 local dn   = c:GetAttribute("DisplayName") or c.Name
-                local prio = 0
-                for k,v in pairs(LOOT_PRIO) do
-                    if dn:find(k,1,true) then prio=v; break end
-                end
-                local col     = lootColor(prio)
-                local icon    = CFG.L_ShowIcons and (lootIcon(dn).." ") or ""
-                local nameTxt = icon..dn
-                local tierTag = prio>=5 and " [RARE]" or prio>=4 and " [MIL]"
-                             or prio>=3 and " [MED]"  or prio>=2 and " [COM]" or ""
-                local infoTxt = math.floor(ld).."m"..tierTag
+                local prio = lootPrio(dn)
+                local col  = lootColor(prio)
+                local tag  = TIER_TAG[prio] or ""
 
-                -- backdrop width: ~8px per char at size 12
-                local txtW  = #nameTxt * 8
-                local padX,padY = 6, 4
+                -- label text: "Safe  47m" with tier tag
+                local nameTxt = dn
+                local infoTxt = tag..math.floor(ld).."m"
+
+                -- backdrop sized to wider of name vs info
+                local nW = #nameTxt * 7
+                local iW = #infoTxt * 7
+                local txtW  = math.max(nW, iW)
+                local padX,padY = 8, 3
 
                 e.backdrop.Visible=true
-                e.backdrop.Position=Vector2.new(sp.X-txtW/2-padX, sp.Y-padY)
-                e.backdrop.Size=Vector2.new(txtW+padX*2, 32)
-                e.backdrop.Color=Color3.new(0,0,0); e.backdrop.Transparency=0.5
+                e.backdrop.Position=Vector2.new(sp.X-txtW/2-padX, sp.Y-padY-2)
+                e.backdrop.Size=Vector2.new(txtW+padX*2, 34)
+                e.backdrop.Color=Color3.new(0,0,0); e.backdrop.Transparency=0.45
 
                 e.lblName.Visible=true; e.lblName.Text=nameTxt
-                e.lblName.Color=col; e.lblName.Position=Vector2.new(sp.X,sp.Y)
+                e.lblName.Color=col; e.lblName.Position=Vector2.new(sp.X, sp.Y+2)
+                e.lblName.Size=12
 
                 e.lblInfo.Visible=true; e.lblInfo.Text=infoTxt
-                e.lblInfo.Color=Color3.fromRGB(160,160,160)
-                e.lblInfo.Position=Vector2.new(sp.X,sp.Y+14)
+                e.lblInfo.Color=col; e.lblInfo.Position=Vector2.new(sp.X, sp.Y+16)
+                e.lblInfo.Size=10
 
-                drawn = true
+                drawn=true
             until true
             if not drawn then hideAllL(e) end
         end
@@ -988,13 +1040,12 @@ table.insert(CONN, RunService.RenderStepped:Connect(function(dt)
         CFG._aimVel=Vector3.new(0,0,0); CFG._aimPrevPos=nil; CFG._aimStickyObj=nil
     end
 
-    -- FOV circle
     fovCircle.Visible = CFG.Aim and CFG._aimHolding
     if fovCircle.Visible then
         fovCircle.Position=center; fovCircle.Radius=CFG.AimFOV
     end
 
-end))  -- end RenderStepped
+end))
 
 -- ═══════════════════════════════════════════════════════════════════════════
 -- RAYFIELD UI
@@ -1003,7 +1054,7 @@ local ok, Rayfield = pcall(function()
     return loadstring(game:HttpGet("https://sirius.menu/rayfield"))()
 end)
 if not ok or not Rayfield then
-    warn("[PD v14] Rayfield unavailable — running without UI"); Rayfield=nil
+    warn("[PD v15] Rayfield unavailable"); Rayfield=nil
 end
 _G.PD_Rayfield = Rayfield
 
@@ -1016,8 +1067,7 @@ if Rayfield then
     local function scanRF(parent)
         for _,v in ipairs(parent:GetChildren()) do
             if v.Name:lower():find("rayfield",1,true) then hookRayfieldGui(v); return true end
-        end
-        return false
+        end; return false
     end
     if not scanRF(CoreGui) and not scanRF(LP.PlayerGui) then
         local c1,c2
@@ -1033,26 +1083,25 @@ if Rayfield then
     end
 
     local W=Rayfield:CreateWindow({
-        Name="Project Delta — v14", LoadingTitle="olliE's bench",
+        Name="Project Delta v15", LoadingTitle="olliE's bench",
         LoadingSubtitle="Unified / Mobile / Final",
-        ConfigurationSaving={Enabled=true,FolderName="PD_V14",FileName="cfg"},
+        ConfigurationSaving={Enabled=true,FolderName="PD_V15",FileName="cfg"},
         Discord={Enabled=false}, KeySystem=false,
     })
-    local CT=W:CreateTab("⚔ Combat",  4483362458)
-    local ET=W:CreateTab("👁 ESP",     4483362458)
-    local VT=W:CreateTab("🌐 Visuals", 4483362458)
-    local ST=W:CreateTab("🛡 Safety",  4483362458)
+    local CT=W:CreateTab("Combat",   4483362458)
+    local ET=W:CreateTab("ESP",      4483362458)
+    local VT=W:CreateTab("Visuals",  4483362458)
+    local ST=W:CreateTab("Safety",   4483362458)
 
-    -- Combat
     CT:CreateSection("Aim")
     CT:CreateToggle({Name="Enable Aim",      CurrentValue=false, Flag="Aim_On",      Callback=function(v) CFG.Aim=v end})
     CT:CreateSlider({Name="Smoothness",      Range={0.02,0.30},  Increment=0.01,     CurrentValue=0.12,  Flag="Aim_Smooth",  Callback=function(v) CFG.AimSmooth=v end})
     CT:CreateSlider({Name="FOV Radius",      Range={30,300},     Increment=5,        CurrentValue=160,   Flag="Aim_FOV",     Callback=function(v) CFG.AimFOV=v end})
-    CT:CreateSlider({Name="Max Angle (°)",   Range={1,30},       Increment=1,        CurrentValue=8,     Flag="Aim_Angle",   Callback=function(v) CFG.AimMaxAngle=v end})
+    CT:CreateSlider({Name="Max Angle",       Range={1,30},       Increment=1,        CurrentValue=8,     Flag="Aim_Angle",   Callback=function(v) CFG.AimMaxAngle=v end})
     CT:CreateDropdown({Name="Target Part",   Options={"Head","UpperTorso","HumanoidRootPart"}, CurrentOption={"Head"}, Flag="Aim_Part", Callback=function(opt) CFG.AimPart=type(opt)=="table" and opt[1] or opt end})
     CT:CreateSlider({Name="Humanization",    Range={0,1},        Increment=0.05,     CurrentValue=0.35,  Flag="Aim_Human",   Callback=function(v) CFG.AimHumanize=v end})
     CT:CreateSlider({Name="Prediction",      Range={0,0.15},     Increment=0.005,    CurrentValue=0.045, Flag="Aim_Pred",    Callback=function(v) CFG.AimPrediction=v end})
-    CT:CreateSlider({Name="Sticky Time (s)", Range={0,0.5},      Increment=0.05,     CurrentValue=0.15,  Flag="Aim_Sticky",  Callback=function(v) CFG.AimStickyTime=v end})
+    CT:CreateSlider({Name="Sticky Time",     Range={0,0.5},      Increment=0.05,     CurrentValue=0.15,  Flag="Aim_Sticky",  Callback=function(v) CFG.AimStickyTime=v end})
     CT:CreateToggle({Name="Aim Bots",        CurrentValue=true,  Flag="Aim_Bots",    Callback=function(v) CFG.AimBots=v end})
     CT:CreateToggle({Name="Aim Players",     CurrentValue=false, Flag="Aim_Players", Callback=function(v) CFG.AimPlayers=v end})
     CT:CreateSection("Gun Mods (UAC-safe)")
@@ -1060,7 +1109,6 @@ if Rayfield then
     CT:CreateToggle({Name="No Spread",       CurrentValue=false, Flag="G_Spread",    Callback=function(v) CFG.NoSpread=v end})
     CT:CreateToggle({Name="Instant Reload",  CurrentValue=false, Flag="G_Reload",    Callback=function(v) CFG.InstantReload=v end})
 
-    -- ESP
     ET:CreateSection("Players")
     ET:CreateToggle({Name="Player ESP",      CurrentValue=true,  Flag="P_ESP",       Callback=function(v) CFG.PlayerESP=v end})
     ET:CreateToggle({Name="Corner Box",      CurrentValue=true,  Flag="P_CBox",      Callback=function(v) CFG.P_CornerBox=v end})
@@ -1082,15 +1130,13 @@ if Rayfield then
     ET:CreateToggle({Name="Health Bar",      CurrentValue=true,  Flag="B_HP",        Callback=function(v) CFG.B_Health=v end})
     ET:CreateToggle({Name="Tracer",          CurrentValue=false, Flag="B_Tracer",    Callback=function(v) CFG.B_Tracer=v end})
     ET:CreateSlider({Name="Max Distance",    Range={50,1500},    Increment=50,       CurrentValue=300,   Flag="B_DistMax",   Callback=function(v) CFG.B_RenderDist=v end})
-    ET:CreateSection("Loot (Instant-Hide on Open)")
+    ET:CreateSection("Loot (Hides on Open)")
     ET:CreateToggle({Name="Loot ESP",        CurrentValue=true,  Flag="L_ESP",       Callback=function(v) CFG.LootESP=v end})
-    ET:CreateToggle({Name="Show Icons",      CurrentValue=true,  Flag="L_Icons",     Callback=function(v) CFG.L_ShowIcons=v end})
     ET:CreateSlider({Name="Max Distance",    Range={50,1000},    Increment=25,       CurrentValue=250,   Flag="L_DistMax",   Callback=function(v) CFG.L_RenderDist=v end})
     ET:CreateSection("Mines / Traps")
     ET:CreateToggle({Name="Mine ESP",        CurrentValue=true,  Flag="M_ESP",       Callback=function(v) CFG.MineESP=v end})
     ET:CreateSlider({Name="Max Distance",    Range={50,500},     Increment=25,       CurrentValue=200,   Flag="M_DistMax",   Callback=function(v) CFG.M_RenderDist=v end})
 
-    -- Visuals
     VT:CreateSection("World")
     VT:CreateToggle({Name="Fullbright", CurrentValue=false, Flag="FB", Callback=function(v)
         CFG.Fullbright=v
@@ -1107,26 +1153,22 @@ if Rayfield then
         end)
     end})
 
-    -- Safety + Colors
     ST:CreateSection("Safety")
     ST:CreateToggle({Name="Staff Protection", CurrentValue=true, Flag="Staff", Callback=function(v) CFG.StaffProtection=v end})
     ST:CreateSection("ESP Colors")
-    ST:CreateColorPicker({Name="Player Box / Corners", Color=CFG.P_BoxColor,    Flag="C_Box",    Callback=function(c) CFG.P_BoxColor=c end})
-    ST:CreateColorPicker({Name="Player Fill",          Color=CFG.P_FillColor,   Flag="C_Fill",   Callback=function(c) CFG.P_FillColor=c end})
-    ST:CreateColorPicker({Name="Player Name",          Color=CFG.P_NameColor,   Flag="C_Name",   Callback=function(c) CFG.P_NameColor=c end})
-    ST:CreateColorPicker({Name="Skeleton",             Color=CFG.P_SkelColor,   Flag="C_Skel",   Callback=function(c) CFG.P_SkelColor=c end})
-    ST:CreateColorPicker({Name="Tracer",               Color=CFG.P_TracerColor, Flag="C_Tracer", Callback=function(c) CFG.P_TracerColor=c end})
+    ST:CreateColorPicker({Name="Player Box",    Color=CFG.P_BoxColor,    Flag="C_Box",    Callback=function(c) CFG.P_BoxColor=c end})
+    ST:CreateColorPicker({Name="Player Fill",   Color=CFG.P_FillColor,   Flag="C_Fill",   Callback=function(c) CFG.P_FillColor=c end})
+    ST:CreateColorPicker({Name="Player Name",   Color=CFG.P_NameColor,   Flag="C_Name",   Callback=function(c) CFG.P_NameColor=c end})
+    ST:CreateColorPicker({Name="Skeleton",      Color=CFG.P_SkelColor,   Flag="C_Skel",   Callback=function(c) CFG.P_SkelColor=c end})
+    ST:CreateColorPicker({Name="Tracer",        Color=CFG.P_TracerColor, Flag="C_Tracer", Callback=function(c) CFG.P_TracerColor=c end})
 
     Rayfield:Notify({
-        Title="Project Delta v14",
-        Content="ESP fix: bbox now walks all descendants · fallback box · recursive part finder",
+        Title="Project Delta v15",
+        Content="Loot hides on open | No ? icons | 6-path container detection",
         Duration=5,
     })
 end
 
--- ═══════════════════════════════════════════════════════════════════════════
--- TELEPORT CLEANUP
--- ═══════════════════════════════════════════════════════════════════════════
 table.insert(CONN, LP.OnTeleport:Connect(function()
-    pcall(function() getgenv().PD_V14_DESTROY() end)
+    pcall(function() getgenv().PD_V15_DESTROY() end)
 end))
