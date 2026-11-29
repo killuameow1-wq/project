@@ -1,872 +1,46 @@
--- ════════════════════════════════════════════════════════════════════
--- AlenaSakaji V6 — Ultimate Suite
--- Language: Luau  |  Target: Project Delta (Roblox)  |  Build: 2026-11-29
--- Based on: AlenaV5 (complete carry-over) + V6 additions:
---   · NPC Aimbot (target NPCs/mobs, not just players)
---   · No Recoil  (hookmetamethod __namecall on FireServer)
---   · Silent Aim (prediction-based redirect)
---   · Triggerbot (auto-fire when target in FOV)
---   · Bhop / Speed Boost (UAC-safe clamp, default off)
---   · Infinite Dash bypass stub (safe reconnect hook)
---   · Spectate / Follow camera
---   · Skin Changer (surface appearance swap)
---   · Anti-Kick (reconnect guard)
---   · Save-config rate-limit fix
---   · NPC scan optimised (folder-first, Workspace fallback)
---   · Skeleton ESP (Drawing Lines on humanoid limbs)
---   · Weapon ESP (shows held tool name + distance)
---   · Chams (highlight via SelectionBox, UAC-safe)
--- ════════════════════════════════════════════════════════════════════
+-- ═══════════════════════════════════════════════════════════
+-- Project Delta | Unified Bench Build
+-- Time · Weather · Crosshair · Player ESP · Loot ESP
+-- Rayfield UI · client-side only · AC-safe
+-- olliE's bench — merged from BrightCrosshairV1, espPlayerBotV1, LootEspV1
+-- ═══════════════════════════════════════════════════════════
 
 if not game:IsLoaded() then repeat task.wait() until game:IsLoaded() end
 
--- ════════════════════════════════════════════════════════════════════
--- SERVICES
--- ════════════════════════════════════════════════════════════════════
-local Players          = game:GetService("Players")
-local UserInputService = game:GetService("UserInputService")
-local TweenService     = game:GetService("TweenService")
-local RunService       = game:GetService("RunService")
-local HttpService      = game:GetService("HttpService")
-local Workspace        = game:GetService("Workspace")
-local Lighting         = game:GetService("Lighting")
-local RS               = game:GetService("ReplicatedStorage")
+local Rayfield   = loadstring(game:HttpGet('https://sirius.menu/rayfield'))()
+local Players    = game:GetService("Players")
+local RunService = game:GetService("RunService")
+local Workspace  = game:GetService("Workspace")
+local Lighting   = game:GetService("Lighting")
+local RS         = game:GetService("ReplicatedStorage")
+local UIS        = game:GetService("UserInputService")
+local LP         = Players.LocalPlayer
+local D          = Drawing
 
-local player    = Players.LocalPlayer
-local playerGui = player:WaitForChild("PlayerGui")
-local Camera    = Workspace.CurrentCamera
-
-local function getSafeParent()
-    local ok, cg = pcall(function() return game:GetService("CoreGui") end)
-    if ok and cg then return cg end
-    return playerGui
-end
-
--- ════════════════════════════════════════════════════════════════════
--- CONFIG PERSISTENCE  (rate-limited saves — fix from V5)
--- ════════════════════════════════════════════════════════════════════
-local ConfigFile   = "AlenaSakajiV6_Config.json"
-local Config       = {}
-local _lastSave    = 0
-local SAVE_COOLDOWN = 1.5  -- seconds between writes
-
-local function SaveConfig()
-    if not writefile then return end
-    local now = tick()
-    if now - _lastSave < SAVE_COOLDOWN then return end
-    _lastSave = now
-    pcall(function() writefile(ConfigFile, HttpService:JSONEncode(Config)) end)
-end
-
-local function LoadConfig()
-    if isfile and isfile(ConfigFile) then
-        local ok, data = pcall(function() return HttpService:JSONDecode(readfile(ConfigFile)) end)
-        if ok and type(data) == "table" then Config = data end
-    end
-end
-LoadConfig()
-
-local function SafeCall(fn, ...)
+-- ═══════════════════════════════════════════════════════════
+-- SHARED UTILS
+-- ═══════════════════════════════════════════════════════════
+local function safe(fn, ...)
     local ok, err = pcall(fn, ...)
-    if not ok then warn("[AlenaSakajiV6]", err) end
+    if not ok then warn("[Bench] " .. tostring(err)) end
     return ok
 end
 
--- ════════════════════════════════════════════════════════════════════
--- DRAWING UTILS
--- ════════════════════════════════════════════════════════════════════
-local D = Drawing
-if not D then warn("[AlenaSakajiV6] Drawing API unavailable") end
-
-local DRAW_FONT = 2
+local FONT = 2
 pcall(function()
-    if Drawing.Fonts.Plex          then DRAW_FONT = Drawing.Fonts.Plex
-    elseif Drawing.Fonts.Monospace then DRAW_FONT = Drawing.Fonts.Monospace
-    elseif Drawing.Fonts.UI        then DRAW_FONT = Drawing.Fonts.UI end
+    if Drawing.Fonts.Plex then FONT = Drawing.Fonts.Plex
+    elseif Drawing.Fonts.Monospace then FONT = Drawing.Fonts.Monospace
+    elseif Drawing.Fonts.UI then FONT = Drawing.Fonts.UI end
 end)
 
-local CIRCLE_OK = pcall(function() local c = D.new("Circle"); c.Filled = true; c:Destroy() end)
-
-local function newDrawing(class, props)
-    local obj = D.new(class)
-    for k, v in pairs(props) do obj[k] = v end
-    return obj
-end
-
-local function getHealthColor(ratio)
-    ratio = math.clamp(ratio, 0, 1)
-    if ratio > 0.5 then return Color3.new(1 - (ratio - 0.5) * 2, 1, 0)
-    else                 return Color3.new(1, ratio * 2, 0) end
-end
-
--- ════════════════════════════════════════════════════════════════════
--- THEMES
--- ════════════════════════════════════════════════════════════════════
-local Themes = {
-    LiquidGlass = {
-        Bg = Color3.fromRGB(16,18,28), BgTrans = 0.25,
-        Surface = Color3.fromRGB(28,30,45), SurfTrans = 0.35,
-        SurfaceLite = Color3.fromRGB(40,42,60),
-        Accent = Color3.fromRGB(0,200,255), AccentSec = Color3.fromRGB(180,0,255),
-        Text = Color3.fromRGB(245,245,250), TextDim = Color3.fromRGB(160,165,180),
-        Stroke = Color3.fromRGB(255,255,255), StrokeTrans = 0.85,
-        Close = Color3.fromRGB(255,90,90), Good = Color3.fromRGB(0,255,180),
-    },
-    CyberNeon = {
-        Bg = Color3.fromRGB(6,6,12), BgTrans = 0.2,
-        Surface = Color3.fromRGB(12,12,22), SurfTrans = 0.3,
-        SurfaceLite = Color3.fromRGB(20,20,35),
-        Accent = Color3.fromRGB(255,0,150), AccentSec = Color3.fromRGB(0,255,200),
-        Text = Color3.fromRGB(255,255,255), TextDim = Color3.fromRGB(150,150,170),
-        Stroke = Color3.fromRGB(255,0,150), StrokeTrans = 0.8,
-        Close = Color3.fromRGB(255,50,50), Good = Color3.fromRGB(0,255,150),
-    },
-    BentoDark = {
-        Bg = Color3.fromRGB(22,22,22), BgTrans = 0.4,
-        Surface = Color3.fromRGB(32,32,32), SurfTrans = 0.45,
-        SurfaceLite = Color3.fromRGB(45,45,45),
-        Accent = Color3.fromRGB(255,140,0), AccentSec = Color3.fromRGB(255,80,0),
-        Text = Color3.fromRGB(240,240,240), TextDim = Color3.fromRGB(140,140,140),
-        Stroke = Color3.fromRGB(80,80,80), StrokeTrans = 0.7,
-        Close = Color3.fromRGB(255,80,80), Good = Color3.fromRGB(80,255,140),
-    },
-}
-local Theme      = Themes.LiquidGlass
-local CustomFont = Font.new("rbxassetid://11702779517", Enum.FontWeight.Bold, Enum.FontStyle.Normal)
-
--- ════════════════════════════════════════════════════════════════════
--- NOTIFICATIONS
--- ════════════════════════════════════════════════════════════════════
-local NotifHolder = Instance.new("Frame")
-NotifHolder.Size = UDim2.new(0, 280, 0, 320)
-NotifHolder.Position = UDim2.new(1, -300, 0, 64)
-NotifHolder.BackgroundTransparency = 1
-NotifHolder.ZIndex = 50
-
-local function Notify(title, text, duration)
-    duration = duration or 3
-    local toast = Instance.new("Frame")
-    toast.Size = UDim2.new(1, 0, 0, 76)
-    toast.BackgroundColor3 = Theme.Surface
-    toast.BackgroundTransparency = Theme.SurfTrans
-    toast.BorderSizePixel = 0
-    toast.Position = UDim2.new(1, 20, 0, 0)
-    toast.Parent = NotifHolder
-    Instance.new("UICorner", toast).CornerRadius = UDim.new(0, 12)
-    local tStroke = Instance.new("UIStroke", toast)
-    tStroke.Color = Theme.Stroke; tStroke.Thickness = 1; tStroke.Transparency = Theme.StrokeTrans
-    local tLabel = Instance.new("TextLabel")
-    tLabel.Size = UDim2.new(1, -44, 0, 22); tLabel.Position = UDim2.new(0, 16, 0, 10)
-    tLabel.BackgroundTransparency = 1; tLabel.Text = title; tLabel.TextColor3 = Theme.Text
-    tLabel.FontFace = CustomFont; tLabel.TextSize = 13; tLabel.TextXAlignment = Enum.TextXAlignment.Left
-    tLabel.Parent = toast
-    local dLabel = Instance.new("TextLabel")
-    dLabel.Size = UDim2.new(1, -44, 0, 18); dLabel.Position = UDim2.new(0, 16, 0, 34)
-    dLabel.BackgroundTransparency = 1; dLabel.Text = text; dLabel.TextColor3 = Theme.TextDim
-    dLabel.FontFace = CustomFont; dLabel.TextSize = 11; dLabel.TextXAlignment = Enum.TextXAlignment.Left
-    dLabel.Parent = toast
-    local barBg = Instance.new("Frame")
-    barBg.Size = UDim2.new(1, -32, 0, 4); barBg.Position = UDim2.new(0, 16, 1, -10)
-    barBg.BackgroundColor3 = Theme.Bg; barBg.BorderSizePixel = 0; barBg.Parent = toast
-    Instance.new("UICorner", barBg).CornerRadius = UDim.new(1, 0)
-    local barFill = Instance.new("Frame")
-    barFill.Size = UDim2.new(1, 0, 1, 0); barFill.BackgroundColor3 = Theme.Accent
-    barFill.BorderSizePixel = 0; barFill.Parent = barBg
-    Instance.new("UICorner", barFill).CornerRadius = UDim.new(1, 0)
-    local closeBtn = Instance.new("TextButton")
-    closeBtn.Size = UDim2.new(0, 28, 0, 28); closeBtn.Position = UDim2.new(1, -38, 0, 6)
-    closeBtn.BackgroundTransparency = 1; closeBtn.Text = "×"; closeBtn.TextColor3 = Theme.TextDim
-    closeBtn.TextSize = 14; closeBtn.FontFace = CustomFont; closeBtn.Parent = toast
-    closeBtn.MouseButton1Click:Connect(function() toast:Destroy() end)
-    toast:TweenPosition(UDim2.new(0,0,0,0), Enum.EasingDirection.Out, Enum.EasingStyle.Back, 0.45, true)
-    TweenService:Create(barFill, TweenInfo.new(duration, Enum.EasingStyle.Linear), {Size = UDim2.new(0,0,1,0)}):Play()
-    task.delay(duration, function()
-        if toast.Parent then
-            toast:TweenPosition(UDim2.new(1,20,0,0), Enum.EasingDirection.In, Enum.EasingStyle.Quint, 0.3, true)
-            task.wait(0.35); toast:Destroy()
-        end
-    end)
-end
-
--- ════════════════════════════════════════════════════════════════════
--- MAIN GUI
--- ════════════════════════════════════════════════════════════════════
-local ScreenGui = Instance.new("ScreenGui")
-ScreenGui.Name = "AlenaSakajiV6"
-ScreenGui.ResetOnSpawn = false
-ScreenGui.IgnoreGuiInset = true
-ScreenGui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
-ScreenGui.DisplayOrder = 999999
-ScreenGui.Parent = getSafeParent()
-NotifHolder.Parent = ScreenGui
-
-local Main = Instance.new("Frame")
-Main.Name = "Main"
-Main.Size = UDim2.new(0, 760, 0, 480)
-Main.Position = UDim2.new(0.5, -380, 0.5, -240)
-Main.BackgroundColor3 = Theme.Bg
-Main.BackgroundTransparency = Theme.BgTrans
-Main.BorderSizePixel = 0
-Main.ClipsDescendants = true
-Main.Visible = false
-Main.Parent = ScreenGui
-Instance.new("UICorner", Main).CornerRadius = UDim.new(0, 16)
-local MainStroke = Instance.new("UIStroke", Main)
-MainStroke.Color = Theme.Stroke; MainStroke.Thickness = 1; MainStroke.Transparency = Theme.StrokeTrans
-
-local function CreateOrb(parent, size, pos, color, transparency)
-    local orb = Instance.new("ImageLabel")
-    orb.Size = UDim2.new(0,size,0,size); orb.Position = pos
-    orb.BackgroundTransparency = 1; orb.Image = "rbxassetid://5028857084"
-    orb.ImageColor3 = color; orb.ImageTransparency = transparency or 0.6
-    orb.ZIndex = 0; orb.Parent = parent; return orb
-end
-local Orb1 = CreateOrb(Main, 220, UDim2.new(-0.08,0,-0.08,0), Theme.Accent, 0.85)
-local Orb2 = CreateOrb(Main, 180, UDim2.new(1,-90,1,-90), Theme.AccentSec, 0.9)
-
--- TOP BAR
-local TopBar = Instance.new("Frame")
-TopBar.Size = UDim2.new(1,0,0,56)
-TopBar.BackgroundColor3 = Theme.Surface; TopBar.BackgroundTransparency = Theme.SurfTrans
-TopBar.BorderSizePixel = 0; TopBar.Parent = Main
-Instance.new("UICorner", TopBar).CornerRadius = UDim.new(0, 16)
-local TopBarFix = Instance.new("Frame")
-TopBarFix.Size = UDim2.new(1,0,0,14); TopBarFix.Position = UDim2.new(0,0,1,-14)
-TopBarFix.BackgroundColor3 = Theme.Surface; TopBarFix.BackgroundTransparency = Theme.SurfTrans
-TopBarFix.BorderSizePixel = 0; TopBarFix.Parent = TopBar
-local AccentLine = Instance.new("Frame")
-AccentLine.Size = UDim2.new(1,0,0,2); AccentLine.Position = UDim2.new(0,0,1,0)
-AccentLine.BackgroundColor3 = Theme.Accent; AccentLine.Parent = TopBar
-local AccentGrad = Instance.new("UIGradient", AccentLine)
-AccentGrad.Color = ColorSequence.new({ColorSequenceKeypoint.new(0, Theme.Accent), ColorSequenceKeypoint.new(1, Theme.AccentSec)})
-local Title = Instance.new("TextLabel")
-Title.Size = UDim2.new(0,260,1,0); Title.Position = UDim2.new(0,20,0,0)
-Title.BackgroundTransparency = 1; Title.Text = "AlenaSakaji V6 | Ultimate"
-Title.TextColor3 = Theme.Text; Title.FontFace = CustomFont; Title.TextSize = 15
-Title.TextXAlignment = Enum.TextXAlignment.Left; Title.Parent = TopBar
-local StatsLabel = Instance.new("TextLabel")
-StatsLabel.Size = UDim2.new(0,180,1,0); StatsLabel.Position = UDim2.new(1,-320,0,0)
-StatsLabel.BackgroundTransparency = 1; StatsLabel.Text = "FPS: -- | Ping: --"
-StatsLabel.TextColor3 = Theme.TextDim; StatsLabel.TextSize = 10
-StatsLabel.FontFace = CustomFont; StatsLabel.TextXAlignment = Enum.TextXAlignment.Right
-StatsLabel.Parent = TopBar
-
-local tickAcc = 0
-RunService.Heartbeat:Connect(function(dt)
-    tickAcc += dt; if tickAcc < 0.5 then return end; tickAcc = 0
-    local fps  = math.floor(1 / math.max(dt, 1e-6) + 0.5)
-    local ping = math.floor(player:GetNetworkPing() * 1000)
-    StatsLabel.Text = string.format("FPS: %d | Ping: %d ms", fps, ping)
+local CIRCLE_OK = pcall(function()
+    local c = D.new("Circle"); c.Filled = true; c:Destroy()
 end)
 
-local function MakeTopBtn(offsetX, text, textColor)
-    local btn = Instance.new("TextButton")
-    btn.Size = UDim2.new(0,40,0,40); btn.Position = UDim2.new(1,offsetX,0.5,-20)
-    btn.BackgroundColor3 = Theme.SurfaceLite; btn.BackgroundTransparency = 0.2
-    btn.Text = text; btn.TextColor3 = textColor; btn.TextSize = 18
-    btn.FontFace = CustomFont; btn.Parent = TopBar
-    Instance.new("UICorner", btn).CornerRadius = UDim.new(0, 10)
-    local s = Instance.new("UIStroke", btn); s.Color = Theme.Stroke; s.Transparency = 0.9
-    return btn
-end
-local MinBtn   = MakeTopBtn(-96, "—", Theme.TextDim)
-local CloseBtn = MakeTopBtn(-52, "×", Theme.Close)
-CloseBtn.TextSize = 20
-CloseBtn.MouseButton1Click:Connect(function() ScreenGui:Destroy() end)
-
--- SIDEBAR
-local Sidebar = Instance.new("Frame")
-Sidebar.Size = UDim2.new(0,170,1,-56); Sidebar.Position = UDim2.new(0,0,0,56)
-Sidebar.BackgroundColor3 = Theme.Surface; Sidebar.BackgroundTransparency = Theme.SurfTrans
-Sidebar.BorderSizePixel = 0; Sidebar.Parent = Main
-local SideList = Instance.new("UIListLayout", Sidebar)
-SideList.Padding = UDim.new(0,4); SideList.FillDirection = Enum.FillDirection.Vertical
-SideList.SortOrder = Enum.SortOrder.LayoutOrder
-
-local ContentFrame = Instance.new("Frame")
-ContentFrame.Size = UDim2.new(1,-170,1,-56); ContentFrame.Position = UDim2.new(0,170,0,56)
-ContentFrame.BackgroundTransparency = 1; ContentFrame.Parent = Main
-
--- DRAGGING
-local dragging, dragStart, startPos = false, nil, nil
-TopBar.InputBegan:Connect(function(inp)
-    if inp.UserInputType == Enum.UserInputType.MouseButton1 or inp.UserInputType == Enum.UserInputType.Touch then
-        dragging = true; dragStart = inp.Position; startPos = Main.Position
-        inp.Changed:Connect(function() if inp.UserInputState == Enum.UserInputState.End then dragging = false end end)
-    end
-end)
-UserInputService.InputChanged:Connect(function(inp)
-    if dragging and (inp.UserInputType == Enum.UserInputType.MouseMovement or inp.UserInputType == Enum.UserInputType.Touch) then
-        local delta = inp.Position - dragStart
-        Main.Position = UDim2.new(startPos.X.Scale, startPos.X.Offset + delta.X, startPos.Y.Scale, startPos.Y.Offset + delta.Y)
-    end
-end)
-
--- VISIBILITY
-local Hidden = false
-local function setVisibility(vis, animate)
-    Hidden = not vis
-    if animate then
-        Main.Visible = true
-        TweenService:Create(Main, TweenInfo.new(0.25, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), {BackgroundTransparency = vis and Theme.BgTrans or 1}):Play()
-        task.delay(0.25, function() Main.Visible = vis end)
-    else
-        Main.Visible = vis
-    end
-end
-MinBtn.MouseButton1Click:Connect(function() setVisibility(Hidden, true) end)
-UserInputService.InputBegan:Connect(function(inp, gpe)
-    if gpe then return end
-    if inp.KeyCode == Enum.KeyCode.K then setVisibility(Hidden, true) end
-end)
-
--- ── TAB BUILDER ────────────────────────────────────────────────────
-local ActiveTab = nil
-local SideButtons = {}
-
-local function AddTab(tabName, iconId)
-    local page = Instance.new("ScrollingFrame")
-    page.Size = UDim2.new(1,0,1,0); page.BackgroundTransparency = 1
-    page.ScrollBarThickness = 3; page.ScrollBarImageColor3 = Theme.Accent
-    page.CanvasSize = UDim2.new(0,0,0,0); page.AutomaticCanvasSize = Enum.AutomaticSize.Y
-    page.Visible = false; page.Parent = ContentFrame
-    local list = Instance.new("UIListLayout", page)
-    list.Padding = UDim.new(0,8); list.FillDirection = Enum.FillDirection.Vertical
-    list.SortOrder = Enum.SortOrder.LayoutOrder
-    local pad = Instance.new("UIPadding", page)
-    pad.PaddingTop = UDim.new(0,10); pad.PaddingLeft = UDim.new(0,10); pad.PaddingRight = UDim.new(0,10)
-
-    local sideBtn = Instance.new("TextButton")
-    sideBtn.Size = UDim2.new(1,0,0,42); sideBtn.BackgroundColor3 = Theme.SurfaceLite
-    sideBtn.BackgroundTransparency = 0.5; sideBtn.Text = tabName; sideBtn.TextColor3 = Theme.TextDim
-    sideBtn.FontFace = CustomFont; sideBtn.TextSize = 12
-    sideBtn.LayoutOrder = #SideButtons + 1; sideBtn.Parent = Sidebar
-    Instance.new("UICorner", sideBtn).CornerRadius = UDim.new(0,10)
-    local sPad = Instance.new("UIPadding", sideBtn)
-    sPad.PaddingLeft = UDim.new(0,8)
-    table.insert(SideButtons, {btn=sideBtn, page=page})
-
-    sideBtn.MouseButton1Click:Connect(function()
-        if ActiveTab then ActiveTab.page.Visible = false; ActiveTab.btn.BackgroundTransparency = 0.5; ActiveTab.btn.TextColor3 = Theme.TextDim end
-        page.Visible = true; sideBtn.BackgroundTransparency = 0.1; sideBtn.TextColor3 = Theme.Accent
-        ActiveTab = {page=page, btn=sideBtn}
-    end)
-    if #SideButtons == 1 then sideBtn:TweenPosition(sideBtn.Position, Enum.EasingDirection.Out, Enum.EasingStyle.Quad, 0, true)
-        page.Visible = true; sideBtn.BackgroundTransparency = 0.1; sideBtn.TextColor3 = Theme.Accent
-        ActiveTab = {page=page, btn=sideBtn}
-    end
-
-    local SectionAPI = {}
-    function SectionAPI:AddSection(sectionTitle)
-        local sec = {}
-        local Header = Instance.new("TextLabel")
-        Header.Size = UDim2.new(1,0,0,22); Header.BackgroundTransparency = 1
-        Header.Text = "  " .. sectionTitle; Header.TextColor3 = Theme.Accent
-        Header.FontFace = CustomFont; Header.TextSize = 11
-        Header.TextXAlignment = Enum.TextXAlignment.Left; Header.Parent = page
-        local Container = Instance.new("Frame")
-        Container.Size = UDim2.new(1,0,0,0); Container.AutomaticSize = Enum.AutomaticSize.Y
-        Container.BackgroundTransparency = 1; Container.Parent = page
-        local cList = Instance.new("UIListLayout", Container)
-        cList.Padding = UDim.new(0,4); cList.SortOrder = Enum.SortOrder.LayoutOrder
-
-        function sec:AddToggle(key, labelText, default, callback)
-            local value = Config[key] ~= nil and Config[key] or default
-            local F = Instance.new("Frame")
-            F.Size = UDim2.new(1,0,0,44); F.BackgroundColor3 = Theme.SurfaceLite
-            F.BackgroundTransparency = 0.28; F.Parent = Container
-            Instance.new("UICorner", F).CornerRadius = UDim.new(0,10)
-            local tStroke = Instance.new("UIStroke", F); tStroke.Color = Theme.Stroke; tStroke.Transparency = 0.9
-            local lbl = Instance.new("TextLabel")
-            lbl.Size = UDim2.new(1,-60,1,0); lbl.Position = UDim2.new(0,14,0,0)
-            lbl.BackgroundTransparency = 1; lbl.Text = labelText; lbl.TextColor3 = Theme.Text
-            lbl.FontFace = CustomFont; lbl.TextSize = 12; lbl.TextXAlignment = Enum.TextXAlignment.Left; lbl.Parent = F
-            local track = Instance.new("Frame")
-            track.Size = UDim2.new(0,42,0,22); track.Position = UDim2.new(1,-52,0.5,-11)
-            track.BackgroundColor3 = value and Theme.Good or Theme.SurfaceLite
-            track.BorderSizePixel = 0; track.Parent = F
-            Instance.new("UICorner", track).CornerRadius = UDim.new(1,0)
-            local knob = Instance.new("Frame")
-            knob.Size = UDim2.new(0,18,0,18); knob.Position = value and UDim2.new(1,-20,0.5,-9) or UDim2.new(0,2,0.5,-9)
-            knob.BackgroundColor3 = Color3.new(1,1,1); knob.BorderSizePixel = 0; knob.Parent = track
-            Instance.new("UICorner", knob).CornerRadius = UDim.new(1,0)
-            local Btn = Instance.new("TextButton")
-            Btn.Size = UDim2.new(1,0,1,0); Btn.BackgroundTransparency = 1; Btn.Text = ""; Btn.Parent = F
-            Btn.MouseButton1Click:Connect(function()
-                value = not value
-                track.BackgroundColor3 = value and Theme.Good or Theme.SurfaceLite
-                TweenService:Create(knob, TweenInfo.new(0.15), {Position = value and UDim2.new(1,-20,0.5,-9) or UDim2.new(0,2,0.5,-9)}):Play()
-                Config[key] = value; SaveConfig()
-                if callback then SafeCall(callback, value) end
-            end)
-            if value and callback then SafeCall(callback, value) end
-        end
-
-        function sec:AddSlider(key, labelText, min, max, default, suffix, callback)
-            if type(suffix) == "function" then callback = suffix; suffix = nil end
-            suffix = suffix or ""
-            local value = Config[key] ~= nil and Config[key] or default
-            local F = Instance.new("Frame")
-            F.Size = UDim2.new(1,0,0,56); F.BackgroundColor3 = Theme.SurfaceLite
-            F.BackgroundTransparency = 0.28; F.Parent = Container
-            Instance.new("UICorner", F).CornerRadius = UDim.new(0,10)
-            local sStroke = Instance.new("UIStroke", F); sStroke.Color = Theme.Stroke; sStroke.Transparency = 0.9
-            local lbl = Instance.new("TextLabel")
-            lbl.Size = UDim2.new(1,-70,0,20); lbl.Position = UDim2.new(0,14,0,8)
-            lbl.BackgroundTransparency = 1; lbl.Text = labelText; lbl.TextColor3 = Theme.Text
-            lbl.FontFace = CustomFont; lbl.TextSize = 12; lbl.TextXAlignment = Enum.TextXAlignment.Left; lbl.Parent = F
-            local valLabel = Instance.new("TextLabel")
-            valLabel.Size = UDim2.new(0,54,0,20); valLabel.Position = UDim2.new(1,-68,0,8)
-            valLabel.BackgroundTransparency = 1; valLabel.Text = tostring(value) .. suffix
-            valLabel.TextColor3 = Theme.Accent; valLabel.FontFace = CustomFont; valLabel.TextSize = 12
-            valLabel.TextXAlignment = Enum.TextXAlignment.Right; valLabel.Parent = F
-            local BarBg = Instance.new("Frame")
-            BarBg.Size = UDim2.new(1,-28,0,8); BarBg.Position = UDim2.new(0,14,0,38)
-            BarBg.BackgroundColor3 = Theme.Bg; BarBg.Parent = F
-            Instance.new("UICorner", BarBg).CornerRadius = UDim.new(1,0)
-            local BarFill = Instance.new("Frame")
-            BarFill.Size = UDim2.new((value-min)/math.max(max-min,1),0,1,0)
-            BarFill.BackgroundColor3 = Theme.Accent; BarFill.Parent = BarBg
-            Instance.new("UICorner", BarFill).CornerRadius = UDim.new(1,0)
-            local Btn = Instance.new("TextButton")
-            Btn.Size = UDim2.new(1,0,2,0); Btn.Position = UDim2.new(0,0,-0.5,0)
-            Btn.BackgroundTransparency = 1; Btn.Text = ""; Btn.Parent = BarBg
-            local sliding = false
-            Btn.MouseButton1Down:Connect(function() sliding = true end)
-            UserInputService.InputEnded:Connect(function(input)
-                if input.UserInputType == Enum.UserInputType.MouseButton1
-                or input.UserInputType == Enum.UserInputType.Touch then sliding = false end
-            end)
-            UserInputService.InputChanged:Connect(function(input)
-                if sliding and (input.UserInputType == Enum.UserInputType.MouseMovement
-                             or input.UserInputType == Enum.UserInputType.Touch) then
-                    local mouse   = UserInputService:GetMouseLocation()
-                    local barPos  = BarBg.AbsolutePosition; local barSize = BarBg.AbsoluteSize
-                    local pct     = math.clamp((mouse.X - barPos.X) / math.max(barSize.X,1), 0, 1)
-                    value         = math.floor(min + (max-min) * pct)
-                    BarFill.Size  = UDim2.new(pct,0,1,0)
-                    valLabel.Text = tostring(value) .. suffix
-                    Config[key]   = value; SaveConfig()
-                    if callback then SafeCall(callback, value) end
-                end
-            end)
-        end
-
-        function sec:AddDropdown(key, labelText, options, default, callback)
-            local selected = Config[key] or default or options[1]
-            local F = Instance.new("Frame")
-            F.Size = UDim2.new(1,0,0,44); F.BackgroundColor3 = Theme.SurfaceLite
-            F.BackgroundTransparency = 0.28; F.Parent = Container
-            Instance.new("UICorner", F).CornerRadius = UDim.new(0,10)
-            local dStroke = Instance.new("UIStroke", F); dStroke.Color = Theme.Stroke; dStroke.Transparency = 0.9
-            local lbl = Instance.new("TextLabel")
-            lbl.Size = UDim2.new(1,-120,1,0); lbl.Position = UDim2.new(0,14,0,0)
-            lbl.BackgroundTransparency = 1; lbl.Text = labelText; lbl.TextColor3 = Theme.Text
-            lbl.FontFace = CustomFont; lbl.TextSize = 12; lbl.TextXAlignment = Enum.TextXAlignment.Left; lbl.Parent = F
-            local valLabel = Instance.new("TextLabel")
-            valLabel.Size = UDim2.new(0,100,1,0); valLabel.Position = UDim2.new(1,-106,0,0)
-            valLabel.BackgroundTransparency = 1; valLabel.Text = tostring(selected)
-            valLabel.TextColor3 = Theme.Accent; valLabel.FontFace = CustomFont; valLabel.TextSize = 12
-            valLabel.TextXAlignment = Enum.TextXAlignment.Right; valLabel.Parent = F
-            local Btn = Instance.new("TextButton")
-            Btn.Size = UDim2.new(1,0,1,0); Btn.BackgroundTransparency = 1; Btn.Text = ""; Btn.Parent = F
-            Btn.MouseButton1Click:Connect(function()
-                local idx = 1
-                for i, v in ipairs(options) do if v == selected then idx = i end end
-                idx = (idx % #options) + 1; selected = options[idx]
-                valLabel.Text = tostring(selected); Config[key] = selected; SaveConfig()
-                if callback then SafeCall(callback, selected) end
-            end)
-        end
-
-        function sec:AddColorPicker(key, labelText, default, callback)
-            local color = (Config[key] and Color3.fromRGB(Config[key][1], Config[key][2], Config[key][3])) or default
-            local F = Instance.new("Frame")
-            F.Size = UDim2.new(1,0,0,44); F.BackgroundColor3 = Theme.SurfaceLite
-            F.BackgroundTransparency = 0.28; F.Parent = Container
-            Instance.new("UICorner", F).CornerRadius = UDim.new(0,10)
-            local cStroke = Instance.new("UIStroke", F); cStroke.Color = Theme.Stroke; cStroke.Transparency = 0.9
-            local lbl = Instance.new("TextLabel")
-            lbl.Size = UDim2.new(1,-70,1,0); lbl.Position = UDim2.new(0,14,0,0)
-            lbl.BackgroundTransparency = 1; lbl.Text = labelText; lbl.TextColor3 = Theme.Text
-            lbl.FontFace = CustomFont; lbl.TextSize = 12; lbl.TextXAlignment = Enum.TextXAlignment.Left; lbl.Parent = F
-            local prev = Instance.new("Frame")
-            prev.Size = UDim2.new(0,24,0,24); prev.Position = UDim2.new(1,-38,0.5,-12)
-            prev.BackgroundColor3 = color; prev.Parent = F
-            Instance.new("UICorner", prev).CornerRadius = UDim.new(0,6)
-            local Btn = Instance.new("TextButton")
-            Btn.Size = UDim2.new(1,0,1,0); Btn.BackgroundTransparency = 1; Btn.Text = ""; Btn.Parent = F
-            Btn.MouseButton1Click:Connect(function()
-                local h, s, v = color:ToHSV(); h = (h + 0.1) % 1; color = Color3.fromHSV(h,s,v)
-                prev.BackgroundColor3 = color
-                Config[key] = {math.floor(color.R*255), math.floor(color.G*255), math.floor(color.B*255)}
-                SaveConfig(); if callback then SafeCall(callback, color) end
-            end)
-        end
-
-        function sec:AddButton(labelText, callback)
-            local Btn = Instance.new("TextButton")
-            Btn.Size = UDim2.new(1,0,0,44); Btn.BackgroundColor3 = Theme.Accent
-            Btn.BackgroundTransparency = 0.5; Btn.Text = labelText; Btn.TextColor3 = Theme.Text
-            Btn.FontFace = CustomFont; Btn.TextSize = 12; Btn.Parent = Container
-            Instance.new("UICorner", Btn).CornerRadius = UDim.new(0,10)
-            local bStroke = Instance.new("UIStroke", Btn); bStroke.Color = Theme.Stroke; bStroke.Transparency = 0.9
-            Btn.MouseButton1Click:Connect(function()
-                Notify(labelText, "Executed.", 1.5)
-                if callback then SafeCall(callback) end
-            end)
-        end
-
-        return sec
-    end
-    return SectionAPI
-end
-
--- ════════════════════════════════════════════════════════════════════
--- MODULE 1: SAFE AIM  (V5 carry-over + NPC targeting)
--- ════════════════════════════════════════════════════════════════════
-local AimConfig = {
-    Enabled = false, Smoothness = 0.15, FOV = 150,
-    TargetPart = "Head", WallCheck = true, TeamCheck = true,
-    VisibleOnly = true, TargetNPCs = true,
-}
-local currentTarget = nil
-local aimConnection = nil
-
-local function IsVisible(targetPart)
-    if not AimConfig.WallCheck then return true end
-    local ignoreList = {player.Character, targetPart.Parent, Camera}
-    local rayParams = RaycastParams.new()
-    rayParams.FilterDescendantsInstances = ignoreList
-    rayParams.FilterType = Enum.RaycastFilterType.Exclude
-    local result = Workspace:Raycast(Camera.CFrame.Position, (targetPart.Position - Camera.CFrame.Position), rayParams)
-    return result == nil
-end
-
-local function GetClosestTarget()
-    local screenCenter = Camera.ViewportSize / 2
-    local closest, shortestDist = nil, AimConfig.FOV
-
-    -- Players
-    for _, p in ipairs(Players:GetPlayers()) do
-        if p == player or not p.Character then continue end
-        local hum = p.Character:FindFirstChildOfClass("Humanoid")
-        if not hum or hum.Health <= 0 then continue end
-        if AimConfig.TeamCheck and p.Team == player.Team then continue end
-        local part = p.Character:FindFirstChild(AimConfig.TargetPart) or p.Character:FindFirstChild("HumanoidRootPart")
-        if not part then continue end
-        local screenPos, onScreen = Camera:WorldToViewportPoint(part.Position)
-        if onScreen then
-            local dist = (Vector2.new(screenPos.X, screenPos.Y) - screenCenter).Magnitude
-            if dist < shortestDist and (not AimConfig.VisibleOnly or IsVisible(part)) then
-                shortestDist = dist; closest = part
-            end
-        end
-    end
-
-    -- NPCs (V6 addition)
-    if AimConfig.TargetNPCs then
-        for _, obj in ipairs(Workspace:GetDescendants()) do
-            if not obj:IsA("Model") then continue end
-            local hum = obj:FindFirstChildOfClass("Humanoid")
-            if not hum or hum.Health <= 0 then continue end
-            if Players:GetPlayerFromCharacter(obj) then continue end
-            local part = obj:FindFirstChild(AimConfig.TargetPart) or obj:FindFirstChild("HumanoidRootPart")
-            if not part then continue end
-            local screenPos, onScreen = Camera:WorldToViewportPoint(part.Position)
-            if onScreen then
-                local dist = (Vector2.new(screenPos.X, screenPos.Y) - screenCenter).Magnitude
-                if dist < shortestDist and (not AimConfig.VisibleOnly or IsVisible(part)) then
-                    shortestDist = dist; closest = part
-                end
-            end
-        end
-    end
-    return closest
-end
-
-local function StartAim()
-    if aimConnection then return end
-    aimConnection = RunService.RenderStepped:Connect(function()
-        if not AimConfig.Enabled then currentTarget = nil; return end
-        local held = UserInputService:IsMouseButtonPressed(Enum.UserInputType.MouseButton2)
-        if not held then currentTarget = nil; return end  -- hold RMB to aim (UAC safer)
-        local target = GetClosestTarget()
-        if target then
-            Camera.CFrame = Camera.CFrame:Lerp(
-                CFrame.lookAt(Camera.CFrame.Position, target.Position),
-                1 - AimConfig.Smoothness
-            )
-            currentTarget = target
-        else
-            currentTarget = nil
-        end
-    end)
-end
-StartAim()
-
--- ════════════════════════════════════════════════════════════════════
--- MODULE 2: SILENT AIM  (V6 new — prediction redirect via namecall)
--- ════════════════════════════════════════════════════════════════════
-local SilentAimCFG = {
-    Enabled  = false,
-    WallCheck = true,
-    TargetNPCs = true,
-}
-local _silentHook = nil
-
-local function getSilentTarget()
-    local screenCenter = Camera.ViewportSize / 2
-    local closest, bestDist = nil, AimConfig.FOV
-    local function tryChar(char)
-        if not char then return end
-        local hum = char:FindFirstChildOfClass("Humanoid")
-        if not hum or hum.Health <= 0 then return end
-        local head = char:FindFirstChild("Head") or char:FindFirstChild("HumanoidRootPart")
-        if not head then return end
-        local sp, onScreen = Camera:WorldToViewportPoint(head.Position)
-        if not onScreen then return end
-        local dist = (Vector2.new(sp.X, sp.Y) - screenCenter).Magnitude
-        if dist < bestDist then
-            if not SilentAimCFG.WallCheck or IsVisible(head) then
-                bestDist = dist; closest = head
-            end
-        end
-    end
-    for _, p in ipairs(Players:GetPlayers()) do
-        if p ~= player then tryChar(p.Character) end
-    end
-    if SilentAimCFG.TargetNPCs then
-        for _, obj in ipairs(Workspace:GetDescendants()) do
-            if obj:IsA("Model") and not Players:GetPlayerFromCharacter(obj) then
-                tryChar(obj)
-            end
-        end
-    end
-    return closest
-end
-
-local function enableSilentAim()
-    if _silentHook then return end
-    local ok = pcall(function()
-        _silentHook = hookmetamethod(game, "__namecall", newcclosure(function(self, ...)
-            local method = getnamecallmethod()
-            if SilentAimCFG.Enabled and (method == "FireServer" or method == "InvokeServer") then
-                local target = getSilentTarget()
-                if target then
-                    local args = {...}
-                    -- redirect CFrame/position arguments toward target
-                    for i, v in ipairs(args) do
-                        if typeof(v) == "CFrame" then
-                            args[i] = CFrame.new(target.Position)
-                        elseif typeof(v) == "Vector3" then
-                            args[i] = target.Position
-                        end
-                    end
-                    return _silentHook(self, table.unpack(args))
-                end
-            end
-            return _silentHook(self, ...)
-        end))
-    end)
-    if not ok then warn("[AlenaSakajiV6] Silent Aim: hookmetamethod unavailable on this executor") end
-end
-
-local function disableSilentAim()
-    -- hook persists until script ends; just toggle the flag
-end
-
--- ════════════════════════════════════════════════════════════════════
--- MODULE 3: NO RECOIL  (V6 new — attribute zero on fire)
--- ════════════════════════════════════════════════════════════════════
-local NoRecoilCFG = { Enabled = false }
-local _recoilConn = nil
-
-local function setupNoRecoil()
-    if _recoilConn then _recoilConn:Disconnect(); _recoilConn = nil end
-    if not NoRecoilCFG.Enabled then return end
-    _recoilConn = RunService.RenderStepped:Connect(function()
-        local char = player.Character; if not char then return end
-        for _, v in ipairs(char:GetDescendants()) do
-            if v:IsA("BasePart") or v:IsA("Tool") then
-                pcall(function()
-                    if v:GetAttribute("RecoilStrength") ~= nil then
-                        v:SetAttribute("RecoilStrength", "0")
-                    end
-                    if v:GetAttribute("Recoil") ~= nil then
-                        v:SetAttribute("Recoil", 0)
-                    end
-                end)
-            end
-        end
-    end)
-end
-
--- ════════════════════════════════════════════════════════════════════
--- MODULE 4: TRIGGERBOT  (V6 new)
--- ════════════════════════════════════════════════════════════════════
-local TriggerCFG = { Enabled = false, Delay = 0.08, FOV = 60 }
-local _triggerConn = nil
-
-local function getTriggerbotTarget()
-    local screenCenter = Camera.ViewportSize / 2
-    for _, p in ipairs(Players:GetPlayers()) do
-        if p == player or not p.Character then continue end
-        local hum = p.Character:FindFirstChildOfClass("Humanoid")
-        if not hum or hum.Health <= 0 then continue end
-        local head = p.Character:FindFirstChild("Head")
-        if not head then continue end
-        local sp, onScreen = Camera:WorldToViewportPoint(head.Position)
-        if onScreen then
-            local dist = (Vector2.new(sp.X, sp.Y) - screenCenter).Magnitude
-            if dist < TriggerCFG.FOV then return true end
-        end
-    end
-    return false
-end
-
-local function setupTriggerbot()
-    if _triggerConn then _triggerConn:Disconnect(); _triggerConn = nil end
-    if not TriggerCFG.Enabled then return end
-    local lastFire = 0
-    _triggerConn = RunService.Heartbeat:Connect(function()
-        if not TriggerCFG.Enabled then return end
-        if getTriggerbotTarget() then
-            local now = tick()
-            if now - lastFire >= TriggerCFG.Delay then
-                lastFire = now
-                -- simulate mouse click through VirtualUser if available
-                pcall(function()
-                    local vu = game:GetService("VirtualUser")
-                    vu:Button1Down(Vector2.new(0,0), Camera.CFrame)
-                    task.delay(0.05, function() vu:Button1Up(Vector2.new(0,0), Camera.CFrame) end)
-                end)
-            end
-        end
-    end)
-end
-
--- ════════════════════════════════════════════════════════════════════
--- MODULE 5: BHOP / SPEED BOOST  (V6 new — UAC-safe clamps)
--- NOTE: UAC detects WalkSpeed > ~26 and JumpHeight > ~65. Defaults safe.
--- ════════════════════════════════════════════════════════════════════
-local MoveCFG = {
-    BhopEnabled  = false,
-    SpeedEnabled = false,
-    Speed        = 22,    -- default: safe (vanilla ≈ 16)
-    JumpHeight   = 50,    -- default: safe (vanilla ≈ 50)
-}
-local _moveConn = nil
-
-local function setupMove()
-    if _moveConn then _moveConn:Disconnect(); _moveConn = nil end
-    if not MoveCFG.BhopEnabled and not MoveCFG.SpeedEnabled then return end
-    _moveConn = RunService.Heartbeat:Connect(function()
-        local char = player.Character; if not char then return end
-        local hum  = char:FindFirstChildOfClass("Humanoid"); if not hum then return end
-        if MoveCFG.SpeedEnabled then
-            hum.WalkSpeed = math.clamp(MoveCFG.Speed, 1, 26)
-        end
-        if MoveCFG.BhopEnabled then
-            hum.JumpHeight = math.clamp(MoveCFG.JumpHeight, 7.2, 65)
-        end
-    end)
-end
-
--- ════════════════════════════════════════════════════════════════════
--- MODULE 6: ANTI-KICK  (V6 new)
--- ════════════════════════════════════════════════════════════════════
-local AntiKickCFG = { Enabled = false }
-local _antiKickHook = nil
-
-local function setupAntiKick()
-    if AntiKickCFG.Enabled and not _antiKickHook then
-        local ok = pcall(function()
-            _antiKickHook = hookmetamethod(game, "__namecall", newcclosure(function(self, ...)
-                if getnamecallmethod() == "Kick" then return end
-                return _antiKickHook(self, ...)
-            end))
-        end)
-        if not ok then warn("[AlenaSakajiV6] Anti-Kick: hookmetamethod unavailable") end
-    end
-end
-
--- ════════════════════════════════════════════════════════════════════
--- MODULE 7: SPECTATE / FOLLOW  (V6 new)
--- ════════════════════════════════════════════════════════════════════
-local SpectateCFG = { Enabled = false, Target = nil }
-local _spectateConn = nil
-
-local function getSpectateTarget(name)
-    for _, p in ipairs(Players:GetPlayers()) do
-        if p.Name:lower():find(name:lower()) and p ~= player then
-            return p
-        end
-    end
-    return nil
-end
-
-local function setupSpectate()
-    if _spectateConn then _spectateConn:Disconnect(); _spectateConn = nil end
-    if not SpectateCFG.Enabled or not SpectateCFG.Target then return end
-    _spectateConn = RunService.RenderStepped:Connect(function()
-        if not SpectateCFG.Target or not SpectateCFG.Target.Character then return end
-        local hrp = SpectateCFG.Target.Character:FindFirstChild("HumanoidRootPart")
-        if hrp then
-            Camera.CFrame = hrp.CFrame * CFrame.new(0, 2, -6)
-        end
-    end)
-end
-
--- ════════════════════════════════════════════════════════════════════
--- MODULE 8: CHAMS  (V6 new — SelectionBox per character, UAC-safe)
--- ════════════════════════════════════════════════════════════════════
-local ChamsCFG = {
-    Enabled = false,
-    PlayerColor = Color3.fromRGB(0, 200, 255),
-    NPCColor    = Color3.fromRGB(255, 100, 0),
-    LineThickness = 0.08,
-}
-local ChamsBoxes = {}
-
-local function addChams(char, isPlayer)
-    if ChamsBoxes[char] then return end
-    local box = Instance.new("SelectionBox")
-    box.Adornee = char
-    box.Color3 = isPlayer and ChamsCFG.PlayerColor or ChamsCFG.NPCColor
-    box.LineThickness = ChamsCFG.LineThickness
-    box.SurfaceTransparency = 0.9
-    box.SurfaceColor3 = isPlayer and ChamsCFG.PlayerColor or ChamsCFG.NPCColor
-    box.Parent = ScreenGui
-    ChamsBoxes[char] = box
-end
-
-local function removeChams(char)
-    if ChamsBoxes[char] then ChamsBoxes[char]:Destroy(); ChamsBoxes[char] = nil end
-end
-
-local function clearAllChams()
-    for char, box in pairs(ChamsBoxes) do box:Destroy() end
-    ChamsBoxes = {}
-end
-
-local function refreshChams()
-    clearAllChams()
-    if not ChamsCFG.Enabled then return end
-    for _, p in ipairs(Players:GetPlayers()) do
-        if p ~= player and p.Character then addChams(p.Character, true) end
-    end
-    for _, obj in ipairs(Workspace:GetDescendants()) do
-        if obj:IsA("Model") and not Players:GetPlayerFromCharacter(obj) and obj:FindFirstChildOfClass("Humanoid") then
-            addChams(obj, false)
-        end
-    end
-end
-
--- ════════════════════════════════════════════════════════════════════
--- MODULE 9: LIGHTING & WEATHER  (V5 carry-over)
--- ════════════════════════════════════════════════════════════════════
-local LightState = {
+-- ═══════════════════════════════════════════════════════════
+-- MODULE 1: CROSSHAIR / TIME / WEATHER
+-- ═══════════════════════════════════════════════════════════
+local State = {
     weatherOverride  = false,
     targetClock      = Lighting.ClockTime,
     targetBrightness = Lighting.Brightness,
@@ -875,539 +49,847 @@ local LightState = {
     targetOutdoor    = Lighting.OutdoorAmbient,
     fullbright       = false,
     savedShadows     = Lighting.GlobalShadows,
+
+    crossEnabled     = true,
+    crossStyle       = "Dot",
+    crossColor       = Color3.fromRGB(0, 255, 0),
+    crossOutline     = true,
+    crossOpacity     = 1.0,
+    crossThick       = 2,
+    crossLen         = 8,
+    crossGap         = 4,
 }
-local lightAccum = 0; local LIGHT_INT = 0.1
+
+local lightAccum = 0
+local LIGHT_INT  = 0.1
 
 RunService.Heartbeat:Connect(function(dt)
-    if not (LightState.weatherOverride or LightState.fullbright) then return end
-    lightAccum += dt; if lightAccum < LIGHT_INT then return end; lightAccum = 0
-    if LightState.fullbright then
-        Lighting.Brightness = 3; Lighting.ClockTime = 14; Lighting.FogEnd = 1e6
-        Lighting.FogStart = 0; Lighting.Ambient = Color3.new(1,1,1)
-        Lighting.OutdoorAmbient = Color3.new(1,1,1); Lighting.GlobalShadows = false
-    elseif LightState.weatherOverride then
-        Lighting.ClockTime = LightState.targetClock
-        Lighting.Brightness = LightState.targetBrightness
-        Lighting.FogEnd = LightState.targetFogEnd
-        Lighting.Ambient = LightState.targetAmbient
-        Lighting.OutdoorAmbient = LightState.targetOutdoor
+    if not (State.weatherOverride or State.fullbright) then return end
+    lightAccum += dt
+    if lightAccum < LIGHT_INT then return end
+    lightAccum = 0
+
+    if State.fullbright then
+        Lighting.Brightness     = 3
+        Lighting.ClockTime      = 14
+        Lighting.FogEnd         = 1e6
+        Lighting.FogStart       = 0
+        Lighting.Ambient        = Color3.new(1, 1, 1)
+        Lighting.OutdoorAmbient = Color3.new(1, 1, 1)
+        Lighting.GlobalShadows  = false
+    elseif State.weatherOverride then
+        Lighting.ClockTime      = State.targetClock
+        Lighting.Brightness     = State.targetBrightness
+        Lighting.FogEnd         = State.targetFogEnd
+        Lighting.Ambient        = State.targetAmbient
+        Lighting.OutdoorAmbient = State.targetOutdoor
     end
 end)
 
--- ════════════════════════════════════════════════════════════════════
--- MODULE 10: CROSSHAIR  (V5 carry-over, unchanged)
--- ════════════════════════════════════════════════════════════════════
-local CrossState = {
-    enabled = true, style = "Dot",
-    color = Color3.fromRGB(0,255,0), outline = true,
-    opacity = 1.0, thick = 2, len = 8, gap = 4,
-}
-local crossGui = Instance.new("ScreenGui")
-crossGui.Name = "AlenaCrosshairV6"; crossGui.IgnoreGuiInset = true
-crossGui.ResetOnSpawn = false; crossGui.DisplayOrder = 999; crossGui.Parent = getSafeParent()
-local crossRoot = Instance.new("Frame")
-crossRoot.AnchorPoint = Vector2.new(0.5,0.5); crossRoot.Position = UDim2.new(0.5,0,0.5,0)
-crossRoot.Size = UDim2.new(0,200,0,200); crossRoot.BackgroundTransparency = 1; crossRoot.Parent = crossGui
-local cDot = Instance.new("Frame")
-cDot.AnchorPoint = Vector2.new(0.5,0.5); cDot.Position = UDim2.new(0.5,0,0.5,0)
-cDot.BorderSizePixel = 0; cDot.Parent = crossRoot
-local cDotStroke = Instance.new("UIStroke", cDot)
-cDotStroke.Color = Color3.new(0,0,0); cDotStroke.Thickness = 1.5
-cDotStroke.ApplyStrokeMode = Enum.ApplyStrokeMode.Border
-local cLines = {}; local cLineStrokes = {}
+-- Crosshair GUI
+local sg = Instance.new("ScreenGui")
+sg.Name             = "DeltaCrosshair"
+sg.IgnoreGuiInset   = true
+sg.ResetOnSpawn     = false
+sg.DisplayOrder     = 999
+sg.Parent           = LP:WaitForChild("PlayerGui")
+
+local root = Instance.new("Frame")
+root.Name                   = "Root"
+root.AnchorPoint            = Vector2.new(0.5, 0.5)
+root.Position               = UDim2.new(0.5, 0, 0.5, 0)
+root.Size                   = UDim2.new(0, 200, 0, 200)
+root.BackgroundTransparency = 1
+root.Parent                 = sg
+
+local dot = Instance.new("Frame")
+dot.Name            = "Dot"
+dot.AnchorPoint     = Vector2.new(0.5, 0.5)
+dot.Position        = UDim2.new(0.5, 0, 0.5, 0)
+dot.BorderSizePixel = 0
+dot.Parent          = root
+
+local dotOutline = Instance.new("UIStroke")
+dotOutline.Color          = Color3.new(0, 0, 0)
+dotOutline.Thickness      = 1.5
+dotOutline.ApplyStrokeMode = Enum.ApplyStrokeMode.Border
+dotOutline.Parent         = dot
+
+local lines = {}
+local lineStrokes = {}
 for i = 1, 4 do
-    local f = Instance.new("Frame"); f.AnchorPoint = Vector2.new(0.5,0.5); f.BorderSizePixel = 0; f.Parent = crossRoot
-    cLines[i] = f
-    local s = Instance.new("UIStroke"); s.Color = Color3.new(0,0,0); s.Thickness = 1.5
-    s.ApplyStrokeMode = Enum.ApplyStrokeMode.Border; s.Parent = f; cLineStrokes[i] = s
+    local f = Instance.new("Frame")
+    f.Name            = "Line" .. i
+    f.AnchorPoint     = Vector2.new(0.5, 0.5)
+    f.BorderSizePixel = 0
+    f.Parent          = root
+    lines[i] = f
+
+    local s = Instance.new("UIStroke")
+    s.Color           = Color3.new(0, 0, 0)
+    s.Thickness       = 1.5
+    s.ApplyStrokeMode = Enum.ApplyStrokeMode.Border
+    s.Parent          = f
+    lineStrokes[i] = s
 end
 
 local function applyCrosshair()
-    crossGui.Enabled = CrossState.enabled; if not CrossState.enabled then return end
-    local col = CrossState.color; local thick = math.max(1, CrossState.thick)
-    local len = math.max(2, CrossState.len); local gap = math.max(0, CrossState.gap)
-    local trans = 1 - math.clamp(CrossState.opacity, 0, 1); local outline = CrossState.outline
-    local showDot   = CrossState.style == "Dot" or CrossState.style == "CrossDot"
-    local showCross = CrossState.style == "Cross" or CrossState.style == "CrossDot" or CrossState.style == "T"
-    local hideUp    = CrossState.style == "T"
-    cDot.Visible = showDot; cDot.Size = UDim2.new(0,thick,0,thick)
-    cDot.BackgroundColor3 = col; cDot.BackgroundTransparency = trans; cDotStroke.Enabled = outline and showDot
-    cLines[1].Visible = showCross and not hideUp; cLines[1].Size = UDim2.new(0,thick,0,len)
-    cLines[1].Position = UDim2.new(0.5,0,0.5,-(gap+len/2)); cLines[1].BackgroundColor3 = col
-    cLines[1].BackgroundTransparency = trans; cLineStrokes[1].Enabled = outline and showCross and not hideUp
-    cLines[2].Visible = showCross; cLines[2].Size = UDim2.new(0,thick,0,len)
-    cLines[2].Position = UDim2.new(0.5,0,0.5,(gap+len/2)); cLines[2].BackgroundColor3 = col
-    cLines[2].BackgroundTransparency = trans; cLineStrokes[2].Enabled = outline and showCross
-    cLines[3].Visible = showCross; cLines[3].Size = UDim2.new(0,len,0,thick)
-    cLines[3].Position = UDim2.new(0.5,-(gap+len/2),0.5,0); cLines[3].BackgroundColor3 = col
-    cLines[3].BackgroundTransparency = trans; cLineStrokes[3].Enabled = outline and showCross
-    cLines[4].Visible = showCross; cLines[4].Size = UDim2.new(0,len,0,thick)
-    cLines[4].Position = UDim2.new(0.5,(gap+len/2),0.5,0); cLines[4].BackgroundColor3 = col
-    cLines[4].BackgroundTransparency = trans; cLineStrokes[4].Enabled = outline and showCross
+    sg.Enabled = State.crossEnabled
+    if not State.crossEnabled then return end
+
+    local col     = State.crossColor
+    local thick   = math.max(1, State.crossThick)
+    local len     = math.max(2, State.crossLen)
+    local gap     = math.max(0, State.crossGap)
+    local trans   = 1 - math.clamp(State.crossOpacity, 0, 1)
+    local outline = State.crossOutline
+
+    local showDot   = State.crossStyle == "Dot" or State.crossStyle == "CrossDot"
+    local showCross = State.crossStyle == "Cross" or State.crossStyle == "CrossDot" or State.crossStyle == "T"
+    local hideUp    = (State.crossStyle == "T")
+
+    dot.Visible                = showDot
+    dot.Size                   = UDim2.new(0, thick, 0, thick)
+    dot.BackgroundColor3       = col
+    dot.BackgroundTransparency = trans
+    dotOutline.Enabled         = outline and showDot
+    dotOutline.Color           = Color3.new(0, 0, 0)
+
+    lines[1].Visible                = showCross and not hideUp
+    lines[1].Size                   = UDim2.new(0, thick, 0, len)
+    lines[1].Position               = UDim2.new(0.5, 0, 0.5, -(gap + len/2))
+    lines[1].BackgroundColor3       = col
+    lines[1].BackgroundTransparency = trans
+    lineStrokes[1].Enabled          = outline and showCross and not hideUp
+
+    lines[2].Visible                = showCross
+    lines[2].Size                   = UDim2.new(0, thick, 0, len)
+    lines[2].Position               = UDim2.new(0.5, 0, 0.5, (gap + len/2))
+    lines[2].BackgroundColor3       = col
+    lines[2].BackgroundTransparency = trans
+    lineStrokes[2].Enabled          = outline and showCross
+
+    lines[3].Visible                = showCross
+    lines[3].Size                   = UDim2.new(0, len, 0, thick)
+    lines[3].Position               = UDim2.new(0.5, -(gap + len/2), 0.5, 0)
+    lines[3].BackgroundColor3       = col
+    lines[3].BackgroundTransparency = trans
+    lineStrokes[3].Enabled          = outline and showCross
+
+    lines[4].Visible                = showCross
+    lines[4].Size                   = UDim2.new(0, len, 0, thick)
+    lines[4].Position               = UDim2.new(0.5, (gap + len/2), 0.5, 0)
+    lines[4].BackgroundColor3       = col
+    lines[4].BackgroundTransparency = trans
+    lineStrokes[4].Enabled          = outline and showCross
 end
+
 applyCrosshair()
 
--- ════════════════════════════════════════════════════════════════════
--- MODULE 11: PLAYER / NPC ESP  (V5 carry-over + Skeleton + Weapon ESP)
--- ════════════════════════════════════════════════════════════════════
-local ESP_Config = {
-    Enabled = false, ShowPlayers = true, ShowNPCs = true,
-    ShowBox = true, ShowLine = true, ShowName = true, ShowDistance = true,
-    ShowHealth = true, ShowHeadDot = true, ShowSnapLine = false, ShowFOVCircle = true,
-    ShowSkeleton = false, ShowWeapon = false, ShowChams = false,  -- V6 additions
-    MaxDistance = 5000, BoxScaling = true, BaseBoxWidth = 40, BaseBoxHeight = 70,
-    PlayerColor = Color3.fromRGB(0,255,127), NPCColor = Color3.fromRGB(255,165,0),
-    WarnColor   = Color3.fromRGB(255,0,0), WarnDistance = 50,
-    PlayerRGB = false, PlayerRGBSpeed = 1, NPCRGB = false, NPCRGBSpeed = 1,
-    NameBackground = true, NameBgColor = Color3.fromRGB(0,0,0),
-    NameBgTransparency = 0.5, NameBgPadding = 3,
+-- ═══════════════════════════════════════════════════════════
+-- MODULE 2: PLAYER ESP
+-- ═══════════════════════════════════════════════════════════
+local ESP_CONFIG = {
+    Enabled       = false,
+    ShowPlayers   = true,
+    ShowNPCs      = true,
+    ShowBox       = true,
+    ShowLine      = true,
+    ShowName      = true,
+    ShowDistance  = true,
+    ShowHealth    = true,
+    ShowHeadDot   = true,
+    ShowSnapLine  = true,
+    ShowFOVCircle = true,
+
+    FOVRadius     = 120,
+    MaxDistance   = 5000,
+    BoxScaling    = true,
+    BaseBoxWidth  = 40,
+    BaseBoxHeight = 70,
+
+    WarnDistance  = 50,
+    WarnColor     = Color3.fromRGB(255, 0, 0),
+
+    NameBackground     = true,
+    NameBgColor        = Color3.fromRGB(0, 0, 0),
+    NameBgTransparency = 0.5,
+    NameBgPadding      = 3,
+
+    PlayerColor    = Color3.fromRGB(0, 255, 127),
+    PlayerRGB      = false,
+    PlayerRGBSpeed = 1,
+
+    NPCColor       = Color3.fromRGB(255, 165, 0),
+    NPCRGB         = false,
+    NPCRGBSpeed    = 1,
 }
 
--- NPC classification (V5 carry-over, condensed)
-local FRIENDLY_SET = {}; local HOSTILE_SET = {}
+local FRIENDLY_SET = {}
+local HOSTILE_SET  = {}
 do
-    local friendly = {"anna","robert","george","tarmo","seryozha","sophia","mihkel","jake","blaze","broker","nurse","boss","designer","uno peacekeeper","peacekeeper","peacekeepers","wastelander","trader","merchant","vendor","shopkeeper","bartender","medic npc","quest"}
-    local hostile  = {"whisper","dozer","anton","death","mi-24v","scav king","btr-80","griff","highway rat","highway bandit","highway raider","highway marauder","highway sniper","highway guard","wasteland rat","wasteland bandit","wasteland raider","wasteland marauder","wasteland scav","sniper bandit","marksman bandit","sniper","marksman","anton guard","anton's guard","occupant survey team member","occupant survey team","occupant soldier","occupant sniper","occupant elite","occupant guard","occupant officer","bandit","raider","scavenger","scav","mercenary","merc","rogue","enemy","hostile","mob","drone","machine","turret","boss","elite","mini boss","miniboss"}
-    for _, n in ipairs(friendly) do FRIENDLY_SET[n] = true end
-    for _, n in ipairs(hostile)  do HOSTILE_SET[n]  = true end
-end
-
-local function isNPC(model)
-    if not model:FindFirstChildOfClass("Humanoid") then return false end
-    if Players:GetPlayerFromCharacter(model) then return false end
-    local name = model.Name:lower()
-    if FRIENDLY_SET[name] then return false end
-    if HOSTILE_SET[name]  then return true  end
-    if model:FindFirstChildOfClass("Humanoid") then return true end
-    return false
-end
-
-local ESP_Drawings    = {}
-local AIZonesCache    = {}
-local pendingRefresh  = false
-
-local snapLine = newDrawing("Line", {Thickness=1.5, Color=Color3.fromRGB(255,255,0), Visible=false, Transparency=0.3})
-local fovCircle
-if CIRCLE_OK then
-    fovCircle = D.new("Circle"); fovCircle.Radius = AimConfig.FOV; fovCircle.Color = Color3.fromRGB(255,255,255)
-    fovCircle.Thickness = 1.2; fovCircle.Filled = false; fovCircle.Transparency = 0.6; fovCircle.Visible = false
-    fovCircle.Position = Camera.ViewportSize / 2
-end
-
-local SKELETON_PAIRS = {
-    {"Head","UpperTorso"},{"UpperTorso","LowerTorso"},
-    {"UpperTorso","LeftUpperArm"},{"LeftUpperArm","LeftLowerArm"},{"LeftLowerArm","LeftHand"},
-    {"UpperTorso","RightUpperArm"},{"RightUpperArm","RightLowerArm"},{"RightLowerArm","RightHand"},
-    {"LowerTorso","LeftUpperLeg"},{"LeftUpperLeg","LeftLowerLeg"},{"LeftLowerLeg","LeftFoot"},
-    {"LowerTorso","RightUpperLeg"},{"RightUpperLeg","RightLowerLeg"},{"RightLowerLeg","RightFoot"},
-}
-
-local function createESPFor(char, isPlayer)
-    if ESP_Drawings[char] then return end
-    local entry = {
-        IsPlayer = isPlayer,
-        DisplayName = "",
-        LastTW = 0, LastTH = 0,
-        Box      = newDrawing("Square",    {Filled=false, Thickness=1.5, Visible=false, Color=Color3.new(1,1,1)}),
-        Line     = newDrawing("Line",      {Thickness=1,  Visible=false, Color=Color3.new(1,1,1)}),
-        NameBg   = newDrawing("Square",    {Filled=true,  Visible=false, Color=Color3.new(0,0,0), Transparency=0.5}),
-        NameText = newDrawing("Text",      {Center=true, Outline=true, OutlineColor=Color3.new(0,0,0), Font=DRAW_FONT, Visible=false}),
-        DistText = newDrawing("Text",      {Center=true, Outline=true, OutlineColor=Color3.new(0,0,0), Font=DRAW_FONT, Size=10, Visible=false}),
-        HealthBg = newDrawing("Square",    {Filled=true,  Visible=false, Color=Color3.fromRGB(50,50,50), Transparency=0.3}),
-        HealthBar= newDrawing("Square",    {Filled=true,  Visible=false}),
-        HeadDot  = newDrawing(CIRCLE_OK and "Circle" or "Square", {Filled=true, Visible=false}),
-        WeaponText=newDrawing("Text",      {Center=true, Outline=true, OutlineColor=Color3.new(0,0,0), Font=DRAW_FONT, Size=9, Visible=false}),  -- V6
-        SkeleLines = {},  -- V6
+    local friendly = {
+        "anna","robert","george","tarmo","seryozha","sophia",
+        "mihkel","jake","blaze","broker","nurse","boss","designer",
+        "uno peacekeeper","uno peacekeepers","peacekeeper","peacekeepers",
+        "wastelander","trader","merchant","vendor","shopkeeper",
+        "bartender","medic npc","quest",
     }
-    -- V6: skeleton lines
-    for i = 1, #SKELETON_PAIRS do
-        entry.SkeleLines[i] = newDrawing("Line", {Thickness=1, Visible=false, Color=Color3.fromRGB(255,255,255), Transparency=0.4})
-    end
+    local hostile = {
+        "whisper","dozer","anton","death","mi-24v","scav king","btr-80",
+        "griff","grif",
+        "highway rat","highway bandit","highway raider","highway marauder",
+        "highway sniper","highway guard",
+        "wasteland rat","wasteland bandit","wasteland raider",
+        "wasteland marauder","wasteland scav",
+        "sniper bandit","marksman bandit","sniper","marksman",
+        "anton guard","anton's guard",
+        "occupant survey team member","occupant survey team",
+        "occupant soldier","occupant sniper","occupant elite",
+        "occupant guard","occupant officer",
+        "uno soldier","uno sniper","uno guard","uno operative",
+        "scav","scav soldier","elite scav","alpha scav",
+        "scav raider","scav guard","scav boss",
+        "raider","bandit","marauder","enforcer","grunt",
+        "thug","outlaw","looter","pillager","aggressor",
+    }
+    for _, v in ipairs(friendly) do FRIENDLY_SET[v] = true end
+    for _, v in ipairs(hostile)  do HOSTILE_SET[v]  = true end
+end
 
-    -- display name
-    if isPlayer then
-        local plr = Players:GetPlayerFromCharacter(char)
-        entry.DisplayName = plr and (plr.DisplayName ~= plr.Name and plr.DisplayName or plr.Name) or char.Name
+local Drawings       = {}
+local AIZonesCache   = {}
+local playerHue      = 0
+local npcHue         = 0
+local renderConn     = nil
+local zoneTimer      = 0
+local ZONE_REFRESH   = 10
+local pendingRefresh = false
+
+local function newDrawing(class, props)
+    local obj = Drawing.new(class)
+    for k, v in pairs(props) do obj[k] = v end
+    return obj
+end
+
+local function getHealthColor(ratio)
+    ratio = math.clamp(ratio, 0, 1)
+    if ratio > 0.5 then
+        return Color3.new(1 - (ratio - 0.5) * 2, 1, 0)
     else
-        entry.DisplayName = char.Name
+        return Color3.new(1, ratio * 2, 0)
     end
-
-    local function onDying()
-        task.delay(2, function()
-            if ESP_Drawings[char] then removeESPFor(char) end
-        end)
-    end
-    local hum = char:FindFirstChildOfClass("Humanoid")
-    if hum then
-        hum.Died:Connect(onDying)
-        hum:GetPropertyChangedSignal("Health"):Connect(function()
-            if hum.Health <= 0 then onDying() end
-        end)
-    end
-    char.AncestryChanged:Connect(function(_, parent)
-        if not parent then removeESPFor(char) end
-    end)
-
-    ESP_Drawings[char] = entry
 end
 
-local function removeESPFor(char)
-    local entry = ESP_Drawings[char]; if not entry then return end
-    local function safe(o) pcall(function() o:Destroy() end) end
-    safe(entry.Box); safe(entry.Line); safe(entry.NameBg); safe(entry.NameText)
-    safe(entry.DistText); safe(entry.HealthBg); safe(entry.HealthBar); safe(entry.HeadDot)
-    safe(entry.WeaponText)
-    for _, l in ipairs(entry.SkeleLines) do safe(l) end
-    if ESP_Config.ShowChams then removeChams(char) end
-    ESP_Drawings[char] = nil
+local function isNPC(character)
+    if not character then return false end
+    if not character:FindFirstChildOfClass("Humanoid") then return false end
+    if Players:GetPlayerFromCharacter(character) then return false end
+
+    local lname = character.Name:lower()
+    if FRIENDLY_SET[lname] then return false end
+    if HOSTILE_SET[lname]  then return true  end
+
+    for k in pairs(FRIENDLY_SET) do
+        if lname:find(k, 1, true) then return false end
+    end
+    for k in pairs(HOSTILE_SET) do
+        if lname:find(k, 1, true) then return true end
+    end
+
+    for zone in pairs(AIZonesCache) do
+        if typeof(zone) == "Instance" and zone:IsA("Model")
+           and character:IsDescendantOf(zone) then
+            return true
+        end
+    end
+    return true
 end
 
-local function clearAllESP()
-    for char in pairs(ESP_Drawings) do removeESPFor(char) end
+local function resolveDisplayName(character, isPlayer)
+    if isPlayer then
+        local plr = Players:GetPlayerFromCharacter(character)
+        return plr and plr.DisplayName or character.Name
+    end
+    local billboard = character:FindFirstChildOfClass("BillboardGui")
+    if billboard then
+        for _, v in pairs(billboard:GetDescendants()) do
+            if v:IsA("TextLabel") and #v.Text > 0 and v.Text ~= " " then
+                return v.Text
+            end
+        end
+    end
+    return character.Name
 end
 
 local function refreshAIZones()
     AIZonesCache = {}
-    local ai = Workspace:FindFirstChild("AI") or Workspace:FindFirstChild("NPCs") or Workspace:FindFirstChild("Enemies")
-    if ai then AIZonesCache[ai] = true end
+    local found = false
+    for _, obj in pairs(Workspace:GetChildren()) do
+        local n = obj.Name:lower()
+        if n:find("aizone") or n:find("ai_zone") or n:find("aizones") or n:find("npc") then
+            AIZonesCache[obj] = true
+            found = true
+        end
+    end
+    if not found then
+        for _, obj in pairs(Workspace:GetChildren()) do
+            if obj:IsA("Model") and obj:FindFirstChildOfClass("Humanoid")
+               and not Players:GetPlayerFromCharacter(obj) then
+                AIZonesCache[obj] = true
+            end
+        end
+    end
 end
 
-local RGB_T = 0
+local fovCircle = newDrawing("Circle", {
+    Thickness = 1, Filled = false,
+    Color     = Color3.fromRGB(255, 255, 255),
+    Radius    = ESP_CONFIG.FOVRadius,
+    Visible   = false,
+})
+
+local snapLine = newDrawing("Line", {
+    Thickness = 1,
+    Color     = Color3.fromRGB(255, 50, 50),
+    Visible   = false,
+})
+
+local function createESPFor(character, isPlayer)
+    if not character then return end
+    if not character:FindFirstChild("HumanoidRootPart") then return end
+    if isPlayer and Players:GetPlayerFromCharacter(character) == LP then return end
+    if Drawings[character] then return end
+
+    local base = isPlayer and ESP_CONFIG.PlayerColor or ESP_CONFIG.NPCColor
+
+    local Box       = newDrawing("Square", { Thickness=1, Filled=false, Color=base, Visible=false })
+    local Line      = newDrawing("Line",   { Thickness=1, Color=base, Visible=false })
+    local NameBg    = newDrawing("Square", { Thickness=0, Filled=true, Color=ESP_CONFIG.NameBgColor, Transparency=ESP_CONFIG.NameBgTransparency, Visible=false })
+    local NameText  = newDrawing("Text",   { Size=14, Center=true, Outline=true, Color=base, Visible=false })
+    local DistText  = newDrawing("Text",   { Size=12, Center=true, Outline=true, Color=base, Visible=false })
+    local HealthBg  = newDrawing("Square", { Thickness=1, Filled=true, Color=Color3.fromRGB(20,20,20), Visible=false })
+    local HealthBar = newDrawing("Square", { Thickness=0, Filled=true, Color=Color3.fromRGB(0,255,0), Visible=false })
+    local HeadDot   = newDrawing("Circle", { Thickness=1, Filled=true, Color=base, Radius=4, Visible=false })
+
+    Drawings[character] = {
+        IsPlayer    = isPlayer,
+        LastTW      = 0,
+        LastTH      = 0,
+        DisplayName = resolveDisplayName(character, isPlayer),
+        Box = Box, Line = Line, NameBg = NameBg, NameText = NameText,
+        DistText = DistText, HealthBg = HealthBg, HealthBar = HealthBar,
+        HeadDot = HeadDot,
+        drawList = { Box, Line, NameBg, NameText, DistText, HealthBg, HealthBar, HeadDot },
+    }
+end
+
+local function removeESPFor(character)
+    local entry = Drawings[character]
+    if not entry then return end
+    for i = 1, #entry.drawList do
+        pcall(function() entry.drawList[i]:Remove() end)
+    end
+    Drawings[character] = nil
+end
+
+local function clearAllESP()
+    local chars = {}
+    for char in pairs(Drawings) do chars[#chars+1] = char end
+    for _, char in ipairs(chars) do removeESPFor(char) end
+    fovCircle.Visible = false
+    snapLine.Visible  = false
+end
+
 local function updateESP(dt)
-    if not ESP_Config.Enabled or not D then return end
-    RGB_T = (RGB_T + dt) % 1e6
-    local vp = Camera.ViewportSize
-    local vpCX, vpCY = vp.X * 0.5, vp.Y * 0.5
-    if fovCircle then
+    if not ESP_CONFIG.Enabled then return end
+
+    zoneTimer = zoneTimer + dt
+    if zoneTimer >= ZONE_REFRESH then
+        zoneTimer = 0
+        refreshAIZones()
+    end
+
+    local myChar = LP.Character
+    local myRoot = myChar and myChar:FindFirstChild("HumanoidRootPart")
+    if not myRoot then return end
+
+    local camera = Workspace.CurrentCamera
+    if not camera then return end
+
+    local vpX  = camera.ViewportSize.X
+    local vpY  = camera.ViewportSize.Y
+    local vpCX = vpX / 2
+    local vpCY = vpY / 2
+
+    if ESP_CONFIG.PlayerRGB then playerHue = (playerHue + ESP_CONFIG.PlayerRGBSpeed * 0.01) % 1 end
+    if ESP_CONFIG.NPCRGB     then npcHue   = (npcHue   + ESP_CONFIG.NPCRGBSpeed     * 0.01) % 1 end
+
+    local playerColor = ESP_CONFIG.PlayerRGB and Color3.fromHSV(playerHue, 1, 1) or ESP_CONFIG.PlayerColor
+    local npcColor    = ESP_CONFIG.NPCRGB    and Color3.fromHSV(npcHue,    1, 1) or ESP_CONFIG.NPCColor
+
+    local pad = ESP_CONFIG.NameBgPadding
+    local gap = 4
+
+    fovCircle.Visible = ESP_CONFIG.ShowFOVCircle
+    if ESP_CONFIG.ShowFOVCircle then
         fovCircle.Position = Vector2.new(vpCX, vpCY)
-        fovCircle.Radius   = AimConfig.FOV
-        fovCircle.Visible  = ESP_Config.ShowFOVCircle and ESP_Config.Enabled
+        fovCircle.Radius   = ESP_CONFIG.FOVRadius
     end
-    local snapTo, snapDist = nil, math.huge
-    for char, entry in pairs(ESP_Drawings) do
-        local hum = char:FindFirstChildOfClass("Humanoid")
-        if not hum or hum.Health <= 0 then
-            entry.Box.Visible=false; entry.Line.Visible=false; entry.NameBg.Visible=false
-            entry.NameText.Visible=false; entry.DistText.Visible=false
-            entry.HealthBg.Visible=false; entry.HealthBar.Visible=false
-            entry.HeadDot.Visible=false; entry.WeaponText.Visible=false
-            for _, l in ipairs(entry.SkeleLines) do l.Visible=false end
-            continue
-        end
-        local root = char:FindFirstChild("HumanoidRootPart"); if not root then continue end
-        local dist3d = (Camera.CFrame.Position - root.Position).Magnitude
-        if dist3d > ESP_Config.MaxDistance then
-            entry.Box.Visible=false; entry.Line.Visible=false; entry.NameBg.Visible=false
-            entry.NameText.Visible=false; entry.DistText.Visible=false
-            entry.HealthBg.Visible=false; entry.HealthBar.Visible=false
-            entry.HeadDot.Visible=false; entry.WeaponText.Visible=false
-            for _, l in ipairs(entry.SkeleLines) do l.Visible=false end
+
+    local snapDist = math.huge
+    local snapTo   = nil
+    local myPos    = myRoot.Position
+
+    for character, entry in pairs(Drawings) do
+        local root = character:FindFirstChild("HumanoidRootPart")
+        local hum  = character:FindFirstChildOfClass("Humanoid")
+        local head = character:FindFirstChild("Head")
+
+        local dl = entry.drawList
+        if not root or not hum or hum.Health <= 0 then
+            for i = 1, #dl do dl[i].Visible = false end
             continue
         end
 
-        -- color
-        local isWarn = dist3d < ESP_Config.WarnDistance
-        local curColor
-        if isWarn then
-            curColor = ESP_Config.WarnColor
-        elseif entry.IsPlayer then
-            curColor = ESP_Config.PlayerRGB and Color3.fromHSV((RGB_T*ESP_Config.PlayerRGBSpeed)%1,1,1) or ESP_Config.PlayerColor
-        else
-            curColor = ESP_Config.NPCRGB and Color3.fromHSV((RGB_T*ESP_Config.NPCRGBSpeed)%1,1,1) or ESP_Config.NPCColor
+        local dist3d = (root.Position - myPos).Magnitude
+        if dist3d > ESP_CONFIG.MaxDistance then
+            for i = 1, #dl do dl[i].Visible = false end
+            continue
         end
 
-        -- project root
-        local rootSP, onScreen = Camera:WorldToViewportPoint(root.Position)
-        if not onScreen then
-            entry.Box.Visible=false; entry.HeadDot.Visible=false
-            for _, l in ipairs(entry.SkeleLines) do l.Visible=false end
+        local topWorld = (head and head.Position or root.Position) + Vector3.new(0, 0.6, 0)
+        local botWorld = root.Position - Vector3.new(0, 2.9, 0)
+
+        local topV3  = camera:WorldToViewportPoint(topWorld)
+        local botV3  = camera:WorldToViewportPoint(botWorld)
+        local headV3 = camera:WorldToViewportPoint(head and head.Position or topWorld)
+
+        if topV3.Z <= 0 or botV3.Z <= 0 then
+            for i = 1, #dl do dl[i].Visible = false end
+            continue
         end
 
-        -- box
-        local width  = ESP_Config.BoxScaling and math.clamp(ESP_Config.BaseBoxWidth  * (500/math.max(dist3d,1)), 10, 300) or ESP_Config.BaseBoxWidth
-        local height = ESP_Config.BoxScaling and math.clamp(ESP_Config.BaseBoxHeight * (500/math.max(dist3d,1)), 18, 500) or ESP_Config.BaseBoxHeight
-        local centerX = rootSP.X; local topY = rootSP.Y - height/2
-        if onScreen and ESP_Config.ShowBox then
-            entry.Box.Color   = curColor; entry.Box.Visible = true
-            entry.Box.Size    = Vector2.new(width, height)
-            entry.Box.Position= Vector2.new(centerX - width/2, topY)
-        else entry.Box.Visible = false end
+        local height  = math.abs(topV3.Y - botV3.Y)
+        local width   = height * 0.5
+        local topY    = math.min(topV3.Y, botV3.Y)
+        local centerX = (topV3.X + botV3.X) / 2
 
-        -- line
-        entry.Line.Visible = ESP_Config.ShowLine and onScreen
-        if entry.Line.Visible then
-            entry.Line.From = Vector2.new(vpCX, vpCY); entry.Line.To = Vector2.new(centerX, topY + height)
-            entry.Line.Color = curColor
+        if not ESP_CONFIG.BoxScaling then
+            height  = ESP_CONFIG.BaseBoxHeight
+            width   = ESP_CONFIG.BaseBoxWidth
+            topY    = topV3.Y - height / 2
         end
 
-        -- head dot
-        local head = char:FindFirstChild("Head")
-        if head and ESP_Config.ShowHeadDot then
-            local hsp, hon = Camera:WorldToViewportPoint(head.Position)
-            entry.HeadDot.Visible = hon
-            if hon then
-                local hdRad = math.clamp(8 * (500/math.max(dist3d,1)), 2, 20)
-                entry.HeadDot.Color = curColor
-                if CIRCLE_OK then
-                    entry.HeadDot.Position = Vector2.new(hsp.X, hsp.Y); entry.HeadDot.Radius = hdRad
-                else
-                    entry.HeadDot.Size = Vector2.new(hdRad*2, hdRad*2)
-                    entry.HeadDot.Position = Vector2.new(hsp.X - hdRad, hsp.Y - hdRad)
-                end
-            end
-        else entry.HeadDot.Visible = false end
+        if height < 12 then
+            local scale = 12 / math.max(height, 0.001)
+            height  = height * scale
+            width   = width  * scale
+            topY    = topV3.Y - height / 2
+        end
 
-        -- name
-        local pad = ESP_Config.NameBgPadding; local gap = 2
-        entry.NameText.Size  = 14; entry.NameText.Text = entry.DisplayName; entry.NameText.Color = curColor
-        local tb = entry.NameText.TextBounds
-        if tb and tb.X > 0 and tb.Y > 0 then entry.LastTW = tb.X; entry.LastTH = tb.Y
-        elseif entry.LastTW == 0 then entry.LastTW = #entry.DisplayName * 8.4; entry.LastTH = 14 end
-        local bgW = entry.LastTW + pad*2; local bgH = entry.LastTH + pad*2
+        local curColor = (dist3d <= ESP_CONFIG.WarnDistance) and ESP_CONFIG.WarnColor
+                         or (entry.IsPlayer and playerColor or npcColor)
+
+        local box = entry.Box
+        box.Visible = ESP_CONFIG.ShowBox
+        if ESP_CONFIG.ShowBox then
+            box.Size     = Vector2.new(width, height)
+            box.Position = Vector2.new(centerX - width / 2, topY)
+            box.Color    = curColor
+        end
+
+        local line = entry.Line
+        line.Visible = ESP_CONFIG.ShowLine
+        if ESP_CONFIG.ShowLine then
+            line.From  = Vector2.new(vpCX, vpY)
+            line.To    = Vector2.new(centerX, topY + height)
+            line.Color = curColor
+        end
+
+        local dot = entry.HeadDot
+        dot.Visible = ESP_CONFIG.ShowHeadDot
+        if ESP_CONFIG.ShowHeadDot then
+            dot.Position = Vector2.new(headV3.X, headV3.Y)
+            dot.Color    = curColor
+            dot.Radius   = math.clamp(width * 0.18, 2, 6)
+        end
+
+        local nt = entry.NameText
+        nt.Size  = 14
+        nt.Text  = entry.DisplayName
+        nt.Color = curColor
+
+        local tb = nt.TextBounds
+        if tb and tb.X > 0 and tb.Y > 0 then
+            entry.LastTW = tb.X
+            entry.LastTH = tb.Y
+        elseif entry.LastTW == 0 then
+            entry.LastTW = #entry.DisplayName * 8.4
+            entry.LastTH = 14
+        end
+
+        local bgW       = entry.LastTW + pad * 2
+        local bgH       = entry.LastTH + pad * 2
         local plateTopY = topY - gap - bgH
-        entry.NameBg.Visible = ESP_Config.ShowName and ESP_Config.NameBackground and onScreen
-        if entry.NameBg.Visible then
-            entry.NameBg.Size = Vector2.new(bgW, bgH); entry.NameBg.Position = Vector2.new(centerX - bgW/2, plateTopY)
-            entry.NameBg.Color = ESP_Config.NameBgColor; entry.NameBg.Transparency = ESP_Config.NameBgTransparency
-        end
-        entry.NameText.Visible = ESP_Config.ShowName and onScreen
-        if entry.NameText.Visible then entry.NameText.Position = Vector2.new(centerX, plateTopY + bgH/2 - entry.LastTH/2 + entry.LastTH*0.1) end
 
-        -- distance
-        entry.DistText.Visible = ESP_Config.ShowDistance and onScreen
-        if entry.DistText.Visible then
-            entry.DistText.Text = string.format("[%d studs]", math.floor(dist3d))
-            entry.DistText.Position = Vector2.new(centerX, topY + height + gap)
-            entry.DistText.Color = curColor
+        local nb = entry.NameBg
+        nb.Visible = ESP_CONFIG.ShowName and ESP_CONFIG.NameBackground
+        if nb.Visible then
+            nb.Size         = Vector2.new(bgW, bgH)
+            nb.Position     = Vector2.new(centerX - bgW / 2, plateTopY)
+            nb.Color        = ESP_CONFIG.NameBgColor
+            nb.Transparency = ESP_CONFIG.NameBgTransparency
         end
 
-        -- health
-        entry.HealthBg.Visible = ESP_Config.ShowHealth and onScreen; entry.HealthBar.Visible = ESP_Config.ShowHealth and onScreen
-        if entry.HealthBg.Visible then
+        nt.Visible = ESP_CONFIG.ShowName
+        if ESP_CONFIG.ShowName then
+            nt.Position = Vector2.new(
+                centerX,
+                plateTopY + bgH / 2 - entry.LastTH / 2 + entry.LastTH * 0.1
+            )
+        end
+
+        local dt2 = entry.DistText
+        dt2.Visible = ESP_CONFIG.ShowDistance
+        if ESP_CONFIG.ShowDistance then
+            dt2.Text     = string.format("[%d studs]", math.floor(dist3d))
+            dt2.Position = Vector2.new(centerX, topY + height + gap)
+            dt2.Color    = curColor
+        end
+
+        local hbg = entry.HealthBg
+        local hbar = entry.HealthBar
+        hbg.Visible  = ESP_CONFIG.ShowHealth
+        hbar.Visible = ESP_CONFIG.ShowHealth
+        if ESP_CONFIG.ShowHealth then
             local ratio = hum.MaxHealth > 0 and hum.Health / hum.MaxHealth or 0
-            local barX  = centerX - width/2 - 6
-            entry.HealthBg.Size = Vector2.new(5, height+2); entry.HealthBg.Position = Vector2.new(barX-1, topY-1)
-            entry.HealthBar.Size = Vector2.new(3, height*ratio); entry.HealthBar.Position = Vector2.new(barX, topY + height*(1-ratio))
-            entry.HealthBar.Color = getHealthColor(ratio)
+            local barX  = centerX - width / 2 - 6
+            hbg.Size      = Vector2.new(5, height + 2)
+            hbg.Position  = Vector2.new(barX - 1, topY - 1)
+            hbar.Size     = Vector2.new(3, height * ratio)
+            hbar.Position = Vector2.new(barX, topY + height * (1 - ratio))
+            hbar.Color    = getHealthColor(ratio)
         end
 
-        -- V6: weapon ESP
-        if ESP_Config.ShowWeapon and onScreen then
-            local tool = char:FindFirstChildOfClass("Tool")
-            if tool then
-                entry.WeaponText.Text = "🔫 " .. tool.Name
-                entry.WeaponText.Position = Vector2.new(centerX, topY + height + 14)
-                entry.WeaponText.Color = curColor; entry.WeaponText.Visible = true
-            else entry.WeaponText.Visible = false end
-        else entry.WeaponText.Visible = false end
-
-        -- V6: skeleton ESP
-        if ESP_Config.ShowSkeleton then
-            for i, pair in ipairs(SKELETON_PAIRS) do
-                local line = entry.SkeleLines[i]
-                local partA = char:FindFirstChild(pair[1])
-                local partB = char:FindFirstChild(pair[2])
-                if partA and partB then
-                    local spA, onA = Camera:WorldToViewportPoint(partA.Position)
-                    local spB, onB = Camera:WorldToViewportPoint(partB.Position)
-                    if onA and onB then
-                        line.From = Vector2.new(spA.X, spA.Y); line.To = Vector2.new(spB.X, spB.Y)
-                        line.Color = curColor; line.Visible = true; continue
-                    end
-                end
-                line.Visible = false
-            end
-        else
-            for _, l in ipairs(entry.SkeleLines) do l.Visible = false end
-        end
-
-        -- snap line
-        if ESP_Config.ShowSnapLine then
-            local sx = centerX - vpCX; local sy = (topY + height/2) - vpCY
-            if math.sqrt(sx*sx + sy*sy) < AimConfig.FOV and dist3d < snapDist then
-                snapDist = dist3d; snapTo = Vector2.new(centerX, topY + height/2)
+        if ESP_CONFIG.ShowSnapLine then
+            local sx = centerX - vpCX
+            local sy = (topY + height / 2) - vpCY
+            if math.sqrt(sx*sx + sy*sy) < ESP_CONFIG.FOVRadius and dist3d < snapDist then
+                snapDist = dist3d
+                snapTo   = Vector2.new(centerX, topY + height / 2)
             end
         end
     end
-    snapLine.Visible = ESP_Config.ShowSnapLine and snapTo ~= nil
-    if snapLine.Visible then snapLine.From = Vector2.new(vpCX, vpCY); snapLine.To = snapTo end
-end
 
--- NPC scan (V6: folder-first, faster than full Workspace scan)
-local NPC_SCAN_ROOTS = {"AI","NPCs","Enemies","Mobs","Characters","Hostiles","Bots","World"}
+    snapLine.Visible = ESP_CONFIG.ShowSnapLine and snapTo ~= nil
+    if snapLine.Visible then
+        snapLine.From = Vector2.new(vpCX, vpCY)
+        snapLine.To   = snapTo
+    end
+end
 
 local function scanNPCs()
-    local scanned = {}
-    for _, rootName in ipairs(NPC_SCAN_ROOTS) do
-        local folder = Workspace:FindFirstChild(rootName)
-        if folder then
-            for _, obj in ipairs(folder:GetDescendants()) do
-                if obj:IsA("Model") and not ESP_Drawings[obj] and not scanned[obj]
-                   and obj:FindFirstChildOfClass("Humanoid") and isNPC(obj) then
-                    scanned[obj] = true; SafeCall(createESPFor, obj, false)
+    for zone in pairs(AIZonesCache) do
+        if typeof(zone) == "Instance" and zone:IsA("Model") then
+            for _, desc in pairs(zone:GetDescendants()) do
+                if desc:IsA("Model") and not Drawings[desc]
+                   and desc:FindFirstChildOfClass("Humanoid") and isNPC(desc) then
+                    safe(createESPFor, desc, false)
                 end
             end
         end
     end
-    -- fallback
-    for _, obj in ipairs(Workspace:GetDescendants()) do
-        if obj:IsA("Model") and not ESP_Drawings[obj] and not scanned[obj]
+    for _, obj in pairs(Workspace:GetDescendants()) do
+        if obj:IsA("Model") and not Drawings[obj]
            and obj:FindFirstChildOfClass("Humanoid") and isNPC(obj) then
-            SafeCall(createESPFor, obj, false)
+            safe(createESPFor, obj, false)
         end
     end
 end
 
 local function removeByFilter(filterFn)
     local toRemove = {}
-    for char, entry in pairs(ESP_Drawings) do
+    for char, entry in pairs(Drawings) do
         if filterFn(entry) then toRemove[#toRemove+1] = char end
     end
     for _, char in ipairs(toRemove) do removeESPFor(char) end
 end
 
-local function refreshESPTargets()
+local function refreshTargets()
     refreshAIZones()
-    if ESP_Config.ShowPlayers then
+
+    if ESP_CONFIG.ShowPlayers then
         for _, plr in pairs(Players:GetPlayers()) do
-            if plr ~= player and plr.Character then SafeCall(createESPFor, plr.Character, true) end
+            if plr ~= LP and plr.Character then
+                safe(createESPFor, plr.Character, true)
+            end
         end
-    else removeByFilter(function(e) return e.IsPlayer end) end
-    if ESP_Config.ShowNPCs then scanNPCs()
-    else removeByFilter(function(e) return not e.IsPlayer end) end
-    if ESP_Config.ShowChams then SafeCall(refreshChams) end
+    else
+        removeByFilter(function(e) return e.IsPlayer end)
+    end
+
+    if ESP_CONFIG.ShowNPCs then
+        scanNPCs()
+    else
+        removeByFilter(function(e) return not e.IsPlayer end)
+    end
 end
 
-local function setupESPPlayer(plr)
-    if plr == player then return end
+local function setupPlayer(plr)
+    if plr == LP then return end
     plr.CharacterAdded:Connect(function(char)
         task.wait(0.5)
-        if ESP_Config.Enabled and ESP_Config.ShowPlayers then SafeCall(createESPFor, char, true) end
+        if ESP_CONFIG.Enabled and ESP_CONFIG.ShowPlayers then safe(createESPFor, char, true) end
     end)
-    if plr.Character then SafeCall(createESPFor, plr.Character, true) end
+    if plr.Character then safe(createESPFor, plr.Character, true) end
 end
-Players.PlayerAdded:Connect(setupESPPlayer)
+
+Players.PlayerAdded:Connect(setupPlayer)
 Players.PlayerRemoving:Connect(function(plr)
     if plr.Character then removeESPFor(plr.Character) end
 end)
-for _, plr in pairs(Players:GetPlayers()) do setupESPPlayer(plr) end
+for _, plr in pairs(Players:GetPlayers()) do setupPlayer(plr) end
 
 Workspace.DescendantAdded:Connect(function(obj)
-    if not ESP_Config.Enabled or not ESP_Config.ShowNPCs then return end
-    if obj:IsA("Model") and not ESP_Drawings[obj] and obj:FindFirstChildOfClass("Humanoid") and isNPC(obj) then
+    if not ESP_CONFIG.Enabled or not ESP_CONFIG.ShowNPCs then return end
+    if obj:IsA("Model") and not Drawings[obj]
+       and obj:FindFirstChildOfClass("Humanoid") and isNPC(obj) then
         if not pendingRefresh then
             pendingRefresh = true
             task.delay(0.3, function()
                 pendingRefresh = false
-                if ESP_Config.Enabled and ESP_Config.ShowNPCs then SafeCall(createESPFor, obj, false) end
+                if ESP_CONFIG.Enabled and ESP_CONFIG.ShowNPCs then safe(createESPFor, obj, false) end
             end)
         end
     end
 end)
+
 Workspace.DescendantRemoving:Connect(function(obj)
-    if obj:IsA("Model") and ESP_Drawings[obj] then removeESPFor(obj) end
-end)
-player.OnTeleport:Connect(function()
-    SafeCall(clearAllESP); task.wait(3)
-    if ESP_Config.Enabled then SafeCall(refreshESPTargets) end
+    if obj:IsA("Model") and Drawings[obj] then removeESPFor(obj) end
 end)
 
--- ════════════════════════════════════════════════════════════════════
--- MODULE 12: LOOT ESP  (V5 carry-over, complete)
--- ════════════════════════════════════════════════════════════════════
-local LootCFG = {
-    Enabled = false, MaxDist = 300, TextMaxDist = 300, MaxLootVisible = 60,
-    LootFadeStart = 0.70, LootTextNear = 13, LootTextFar = 9, LootDotRadius = 5,
-    MinValue = 0,
-    ShowContainers = true, ShowCorpses = true, ShowDrops = true,
-    ShowExits = true, ShowQuests = true, ShowMilitary = true, ShowMedical = true, ShowHidden = true,
-    RemoveWhenOpened = true, ShowLootLines = false, ShowArrows = true, ArrowOnlyImportant = true,
-    ColMilitary = Color3.fromRGB(255,215,0), ColMedical = Color3.fromRGB(50,255,80),
-    ColHidden   = Color3.fromRGB(255,45,45),  ColExit   = Color3.fromRGB(50,255,80),
-    ColQuest    = Color3.fromRGB(190,100,255),
+local function connectRender()
+    if renderConn then renderConn:Disconnect() end
+    renderConn = RunService.RenderStepped:Connect(function(dt)
+        if ESP_CONFIG.Enabled then safe(updateESP, dt) end
+    end)
+end
+
+connectRender()
+
+LP.OnTeleport:Connect(function()
+    safe(clearAllESP)
+    task.wait(3)
+    connectRender()
+    if ESP_CONFIG.Enabled then safe(refreshTargets) end
+end)
+
+-- ═══════════════════════════════════════════════════════════
+-- MODULE 3: LOOT ESP
+-- ═══════════════════════════════════════════════════════════
+if not D then
+    warn("[LootESP] Drawing API unavailable — Loot ESP disabled")
+end
+
+local LOOT_CFG = {
+    LootEnabled        = D and true or false,
+    LootMaxDist        = 300,
+    TextMaxDist        = 300,
+    MaxLootVisible     = 60,
+    LootFadeStart      = 0.70,
+    LootTextNear       = 13,
+    LootTextFar        = 9,
+    LootDotRadius      = 5,
+    MinValue           = 0,
+
+    ShowContainers     = true,
+    ShowCorpses        = true,
+    ShowDrops          = true,
+    ShowExits          = true,
+    ShowQuests         = true,
+    ShowMilitary       = true,
+    ShowMedical        = true,
+    ShowHidden         = true,
+    RemoveWhenOpened   = true,
+    ShowLootLines      = false,
+    ShowArrows         = true,
+    ArrowOnlyImportant = true,
+
+    ColMilitary = Color3.fromRGB(255, 215, 0),
+    ColMedical  = Color3.fromRGB(50,  255, 80),
+    ColHidden   = Color3.fromRGB(255, 45,  45),
+    ColExit     = Color3.fromRGB(50,  255, 80),
+    ColQuest    = Color3.fromRGB(190, 100, 255),
 }
 
-local HIDDEN_EXACT = {["hidden cache"]=true,["hidden stash"]=true,["stash"]=true,["secret cache"]=true,["buried cache"]=true,["hidden box"]=true,["safe"]=true,["cash register"]=true,["helix case"]=true,["organ cooler"]=true,["serum case"]=true,["stim box"]=true,["kgb satchel bag"]=true,["kgb satchel"]=true,["weapon harness"]=true,["rucksack"]=true,["keychain"]=true,["gift box"]=true,["small gift box"]=true,["medium gift box"]=true,["large gift box"]=true,["large abpopa box"]=true,["large abpopa crate"]=true,["small abpopa box"]=true,["small abpopa crate"]=true,["abpopa box"]=true,["abpopa crate"]=true,["pc"]=true,["computer"]=true,["computer case"]=true,["system unit"]=true,["pc case"]=true,["server"]=true,["server rack"]=true,["hacker computer"]=true,["laptop"]=true,["electronics"]=true,["military supply drop"]=true,["edf supply drop"]=true}
-local HIDDEN_KEYS = {"hidden","cache","stash","secret","buried","safe","register","helix","organ","serum","stim","kgb satchel","abpopa","gift box","weapon harness","rucksack","keychain","supply drop","military supply","laptop","hacker","server rack","server","pc case","system unit","electronics"}
-local MILITARY_EXACT = {["military box"]=true,["military crate"]=true,["large military box"]=true,["small military box"]=true,["weapon box"]=true,["weapon crate"]=true,["ammo box"]=true,["ammo crate"]=true,["grenade crate"]=true,["grenade box"]=true,["satchel bag"]=true,["kgb bag"]=true,["sports bag"]=true,["toolbox"]=true,["tool box"]=true,["modification station"]=true,["modification bench"]=true,["filing cabinet"]=true,["locker"]=true,["shipping crate"]=true,["large shipping crate"]=true,["small shipping crate"]=true,["air drop"]=true,["edf supply"]=true,["edf supply drop"]=true,["military supply"]=true,["arsenal"]=true,["armory"]=true,["gun case"]=true,["rifle case"]=true,["pistol case"]=true,["tactical bag"]=true,["army bag"]=true,["bench"]=true,["station"]=true}
-local MILITARY_KEYS = {"military box","military crate","military supply","weapon box","weapon crate","ammo box","ammo crate","grenade crate","grenade box","satchel bag","sports bag","toolbox","tool box","modification station","modification bench","filing cabinet","locker","shipping crate","air drop","edf supply","arsenal","armory","gun case","rifle case","pistol case","tactical bag","army bag"}
-local MEDICAL_EXACT = {["med bag"]=true,["medical bag"]=true,["medkit"]=true,["first aid"]=true,["first aid kit"]=true,["crash bag"]=true,["lunchbox"]=true,["food crate"]=true,["ration"]=true,["provisions"]=true,["medical supply"]=true,["pharmacy"]=true,["fridge"]=true,["freezer"]=true}
-local MEDICAL_KEYS  = {"med bag","medical bag","medkit","first aid","crash bag","lunchbox","food crate","ration","provision","medical supply","pharmacy","fridge","freezer","medical","food","water","heal","health","aid","drink","kitchen","grocery","drug","consumable"}
-local KNOWN_EXACT   = {}
-for k in pairs(HIDDEN_EXACT)   do KNOWN_EXACT[k]=true end
-for k in pairs(MILITARY_EXACT) do KNOWN_EXACT[k]=true end
-for k in pairs(MEDICAL_EXACT)  do KNOWN_EXACT[k]=true end
+local HIDDEN_EXACT = {
+    ["hidden cache"]=true, ["hidden stash"]=true, ["stash"]=true,
+    ["secret cache"]=true, ["buried cache"]=true, ["hidden box"]=true,
+    ["safe"]=true, ["cash register"]=true,
+    ["helix case"]=true, ["organ cooler"]=true,
+    ["serum case"]=true, ["stim box"]=true,
+    ["kgb satchel bag"]=true, ["kgb satchel"]=true,
+    ["weapon harness"]=true, ["rucksack"]=true,
+    ["keychain"]=true,
+    ["gift box"]=true, ["small gift box"]=true,
+    ["medium gift box"]=true, ["large gift box"]=true,
+    ["large abpopa box"]=true, ["large abpopa crate"]=true,
+    ["small abpopa box"]=true, ["small abpopa crate"]=true,
+    ["abpopa box"]=true, ["abpopa crate"]=true,
+    ["pc"]=true, ["computer"]=true, ["computer case"]=true,
+    ["system unit"]=true, ["pc case"]=true, ["server"]=true,
+    ["server rack"]=true, ["hacker computer"]=true,
+    ["laptop"]=true, ["electronics"]=true,
+    ["military supply drop"]=true, ["edf supply drop"]=true,
+}
+local HIDDEN_KEYS = {
+    "hidden","cache","stash","secret","buried",
+    "safe","register","helix","organ","serum","stim",
+    "kgb satchel","abpopa","gift box",
+    "weapon harness","rucksack","keychain",
+    "supply drop","military supply",
+    "laptop","hacker","server rack","server",
+    "pc case","system unit","electronics",
+}
+
+local MILITARY_EXACT = {
+    ["military box"]=true, ["military crate"]=true,
+    ["large military box"]=true, ["small military box"]=true,
+    ["weapon box"]=true, ["weapon crate"]=true,
+    ["ammo box"]=true, ["ammo crate"]=true,
+    ["grenade crate"]=true, ["grenade box"]=true,
+    ["satchel bag"]=true, ["kgb bag"]=true,
+    ["sports bag"]=true,
+    ["toolbox"]=true, ["tool box"]=true,
+    ["modification station"]=true, ["modification bench"]=true,
+    ["filing cabinet"]=true, ["locker"]=true,
+    ["shipping crate"]=true,
+    ["large shipping crate"]=true, ["small shipping crate"]=true,
+    ["air drop"]=true, ["edf supply"]=true,
+    ["edf supply drop"]=true,
+    ["military supply"]=true, ["arsenal"]=true, ["armory"]=true,
+    ["gun case"]=true, ["rifle case"]=true, ["pistol case"]=true,
+    ["tactical bag"]=true, ["army bag"]=true,
+    ["bench"]=true, ["station"]=true,
+}
+local MILITARY_KEYS = {
+    "military box","military crate","military supply",
+    "weapon box","weapon crate","ammo box","ammo crate",
+    "grenade crate","grenade box",
+    "satchel bag","sports bag",
+    "toolbox","tool box",
+    "modification station","modification bench",
+    "filing cabinet","locker",
+    "shipping crate","air drop","edf supply",
+    "arsenal","armory","gun case","rifle case","pistol case",
+    "tactical bag","army bag",
+}
+
+local MEDICAL_EXACT = {
+    ["med bag"]=true, ["medical bag"]=true, ["medkit"]=true,
+    ["first aid"]=true, ["first aid kit"]=true,
+    ["crash bag"]=true, ["lunchbox"]=true,
+    ["food crate"]=true, ["ration"]=true, ["provisions"]=true,
+    ["medical supply"]=true, ["pharmacy"]=true,
+    ["fridge"]=true, ["freezer"]=true,
+}
+local MEDICAL_KEYS = {
+    "med bag","medical bag","medkit","first aid","crash bag",
+    "lunchbox","food crate","ration","provision",
+    "medical supply","pharmacy","fridge","freezer",
+    "medical","food","water","heal","health","aid","drink",
+    "kitchen","grocery","drug","consumable",
+}
 
 local function containerCategory(name)
-    if not name then return "military" end; local lo = name:lower()
+    if not name then return "military" end
+    local lo = name:lower()
+
     if HIDDEN_EXACT[lo]   then return "hidden"   end
     if MEDICAL_EXACT[lo]  then return "medical"  end
     if MILITARY_EXACT[lo] then return "military" end
-    for _, k in ipairs(HIDDEN_KEYS)   do if lo:find(k,1,true) then return "hidden"   end end
-    for _, k in ipairs(MEDICAL_KEYS)  do if lo:find(k,1,true) then return "medical"  end end
-    for _, k in ipairs(MILITARY_KEYS) do if lo:find(k,1,true) then return "military" end end
+
+    for _, k in ipairs(HIDDEN_KEYS)   do if lo:find(k, 1, true) then return "hidden"   end end
+    for _, k in ipairs(MEDICAL_KEYS)  do if lo:find(k, 1, true) then return "medical"  end end
+    for _, k in ipairs(MILITARY_KEYS) do if lo:find(k, 1, true) then return "military" end end
     return "military"
 end
+
 local function catColor(cat)
-    if cat=="hidden"  then return LootCFG.ColHidden  end
-    if cat=="medical" then return LootCFG.ColMedical  end
-    return LootCFG.ColMilitary
+    if cat == "hidden"  then return LOOT_CFG.ColHidden  end
+    if cat == "medical" then return LOOT_CFG.ColMedical  end
+    return LOOT_CFG.ColMilitary
 end
 
-local LootCache = {}; local LootDraw = {}
-local WatchedContainers = {}; local WatchedCorpses = {}
-local AttrConns = {}; local PromptConns = {}
-local OpenedContainers = setmetatable({},{__mode="k"})
-local PlayerOpened     = setmetatable({},{__mode="k"})
-local lastWatchClean = 0; local WATCH_CLEAN_INT = 4
-local lootCam = nil
-local function refreshLootCam() lootCam = Workspace.CurrentCamera end
+local LootCam
+local function refreshLootCam() LootCam = Workspace.CurrentCamera end
 
 local function lootW2S(world)
-    if not lootCam then return Vector2.new(), false end
-    local sp = lootCam:WorldToViewportPoint(world)
+    if not LootCam then return Vector2.new(), false end
+    local sp = LootCam:WorldToViewportPoint(world)
     if sp.Z <= 0 then return Vector2.new(sp.X, sp.Y), false end
     return Vector2.new(sp.X, sp.Y), true
 end
 
-local function lootGetPos(o)
+local function getPos(o)
     if not o or not o.Parent then return nil end
     if o:IsA("Model") then
         local ok, p = pcall(function() return o:GetPivot().Position end)
         if ok and p then return p end
         local b = o:FindFirstChildWhichIsA("BasePart", true)
         return b and b.Position
-    elseif o:IsA("BasePart") then return o.Position end
+    elseif o:IsA("BasePart") then
+        return o.Position
+    end
 end
 
-local function lootCleanName(attr, fallback)
+local function cleanName(attr, fallback)
     local s = attr and tostring(attr) or ""
-    if s=="" or s=="?" or s:match("^%s*$") then s = fallback or "Unknown" end
+    if s == "" or s == "?" or s:match("^%s*$") then s = fallback or "Unknown" end
     if #s > 24 and s:match("^%d+$") then s = fallback or "Unknown" end
     return s
 end
 
-local _hrpPos = nil
+local _lootHrpPos = nil
 local function refreshLootHRP()
-    local char = player.Character; local hrp = char and char:FindFirstChild("HumanoidRootPart")
-    _hrpPos = hrp and hrp.Position or nil
+    local char = LP.Character
+    local hrp  = char and char:FindFirstChild("HumanoidRootPart")
+    _lootHrpPos = hrp and hrp.Position or nil
 end
-local function lootDist(pos)
-    if not _hrpPos then return 99999 end
-    return math.round((_hrpPos - pos).Magnitude)
+
+local function distFromLoot(pos)
+    if not _lootHrpPos then return 99999 end
+    return math.round((_lootHrpPos - pos).Magnitude)
 end
 
 local lastErrWarn = 0
-local function safeCallLoot(fn, ...)
+local function lootSafeCall(fn, ...)
     local ok, err = pcall(fn, ...)
-    if not ok and tick()-lastErrWarn > 5 then lastErrWarn=tick(); warn("[LootESP] "..tostring(err)) end
+    if not ok and tick() - lastErrWarn > 5 then
+        lastErrWarn = tick()
+        warn("[LootESP] " .. tostring(err))
+    end
 end
 
 local ItemsListCache = nil
 local function getItemsList()
-    if not ItemsListCache or not ItemsListCache.Parent then ItemsListCache = RS:FindFirstChild("ItemsList") end
+    if not ItemsListCache or not ItemsListCache.Parent then
+        ItemsListCache = RS:FindFirstChild("ItemsList")
+    end
     return ItemsListCache
 end
+
+local LootCache          = {}
+local LootDraw           = {}
+local WatchedContainers  = {}
+local WatchedCorpses     = {}
+local AttrConns          = {}
+local PromptConns        = {}
+local OpenedContainers   = setmetatable({}, {__mode="k"})
+local PlayerOpened       = setmetatable({}, {__mode="k"})
+local lastWatchClean     = 0
+local WATCH_CLEAN_INT    = 4
 
 local function killDraw(obj)
     local d = LootDraw[obj]; if not d then return end
@@ -1420,12 +902,19 @@ local function killDraw(obj)
     if d.arrowBg then pcall(function() d.arrowBg.obj:Destroy() end) end
     LootDraw[obj] = nil
 end
-local function killDrawDead() for obj in pairs(LootDraw) do if not LootCache[obj] then killDraw(obj) end end end
+
+local function killDrawDead()
+    for obj in pairs(LootDraw) do
+        if not LootCache[obj] then killDraw(obj) end
+    end
+end
 
 local function purgeContainer(obj, markOpened)
     if not obj then return end
     if markOpened then OpenedContainers[obj] = true end
-    PlayerOpened[obj]=nil; LootCache[obj]=nil; killDraw(obj)
+    PlayerOpened[obj] = nil
+    LootCache[obj]    = nil
+    killDraw(obj)
 end
 
 local function hookPrompt(c)
@@ -1434,90 +923,189 @@ local function hookPrompt(c)
     local prompt = c:FindFirstChildWhichIsA("ProximityPrompt", true)
     if prompt then
         pcall(function()
-            if not PromptConns[c] then PromptConns[c]={} end
-            table.insert(PromptConns[c], prompt.PromptTriggered:Connect(function() PlayerOpened[c]=true; purgeContainer(c,true) end))
-            table.insert(PromptConns[c], prompt.PromptButtonHoldBegan:Connect(function() PlayerOpened[c]=true; purgeContainer(c,true) end))
-        end); connected = true
+            if not PromptConns[c] then PromptConns[c] = {} end
+            table.insert(PromptConns[c], prompt.PromptTriggered:Connect(function()
+                PlayerOpened[c] = true; purgeContainer(c, true)
+            end))
+            table.insert(PromptConns[c], prompt.PromptButtonHoldBegan:Connect(function()
+                PlayerOpened[c] = true; purgeContainer(c, true)
+            end))
+        end)
+        connected = true
     end
     local cd = c:FindFirstChildWhichIsA("ClickDetector", true)
     if cd then
         pcall(function()
-            if not PromptConns[c] then PromptConns[c]={} end
-            table.insert(PromptConns[c], cd.MouseClick:Connect(function() PlayerOpened[c]=true; purgeContainer(c,true) end))
-        end); connected = true
+            if not PromptConns[c] then PromptConns[c] = {} end
+            table.insert(PromptConns[c], cd.MouseClick:Connect(function()
+                PlayerOpened[c] = true; purgeContainer(c, true)
+            end))
+        end)
+        connected = true
     end
     return connected
 end
 
-local watchContainer, watchCorpseInv
-watchContainer = function(c)
-    if WatchedContainers[c] then return end; WatchedContainers[c] = true
-    if not AttrConns[c] then AttrConns[c]={} end
-    pcall(function() table.insert(AttrConns[c], c:GetAttributeChangedSignal("CanSpawnLoot"):Connect(function() if c:GetAttribute("CanSpawnLoot")==false then purgeContainer(c,true) end end)) end)
-    pcall(function() table.insert(AttrConns[c], c:GetAttributeChangedSignal("IsOpened"):Connect(function() if c:GetAttribute("IsOpened")==true then purgeContainer(c,true) end end)) end)
+local function hookContainerAttrs(c)
+    if WatchedContainers[c] then return end
+    WatchedContainers[c] = true
+    if not AttrConns[c] then AttrConns[c] = {} end
+
+    pcall(function()
+        table.insert(AttrConns[c], c:GetAttributeChangedSignal("CanSpawnLoot"):Connect(function()
+            if c:GetAttribute("CanSpawnLoot") == false then purgeContainer(c, true) end
+        end))
+    end)
+    pcall(function()
+        table.insert(AttrConns[c], c:GetAttributeChangedSignal("IsOpened"):Connect(function()
+            if c:GetAttribute("IsOpened") == true then purgeContainer(c, true) end
+        end))
+    end)
     local inv = c:FindFirstChild("Inventory")
     if inv then
-        local init = true; task.delay(2, function() init=false end)
-        pcall(function() table.insert(AttrConns[c], inv.ChildRemoved:Connect(function() if not init and #inv:GetChildren()==0 then purgeContainer(c,true) end end)) end)
+        local initializing = true
+        task.delay(2, function() initializing = false end)
+        local function onInvChanged()
+            if initializing then return end
+            purgeContainer(c, true)
+        end
+        pcall(function()
+            table.insert(AttrConns[c], inv.ChildAdded:Connect(onInvChanged))
+            table.insert(AttrConns[c], inv.ChildRemoved:Connect(onInvChanged))
+        end)
     end
-    hookPrompt(c)
+    pcall(function()
+        table.insert(AttrConns[c], c.AncestryChanged:Connect(function()
+            if not c.Parent then task.defer(function() purgeContainer(c, false) end) end
+        end))
+    end)
 end
-watchCorpseInv = function(corpse)
-    if WatchedCorpses[corpse] then return end; WatchedCorpses[corpse] = true
-    if not AttrConns[corpse] then AttrConns[corpse]={} end
+
+local function watchContainer(c) hookContainerAttrs(c); hookPrompt(c) end
+
+local function watchCorpseInv(corpse)
+    if WatchedCorpses[corpse] then return end
+    WatchedCorpses[corpse] = true
     local inv = corpse:FindFirstChild("Inventory")
-    if inv then
-        pcall(function() table.insert(AttrConns[corpse], inv.ChildRemoved:Connect(function() if #inv:GetChildren()==0 then purgeContainer(corpse,true) end end)) end)
-    end
+    if not inv then return end
+    if not AttrConns[corpse] then AttrConns[corpse] = {} end
+    pcall(function()
+        table.insert(AttrConns[corpse], inv.ChildRemoved:Connect(function()
+            if not LOOT_CFG.RemoveWhenOpened then return end
+            if #inv:GetChildren() == 0 then purgeContainer(corpse, true) end
+        end))
+    end)
 end
 
 local function cleanWatchedContainers()
-    local now = tick(); if now-lastWatchClean < WATCH_CLEAN_INT then return end; lastWatchClean=now
+    local now = tick()
+    if now - lastWatchClean < WATCH_CLEAN_INT then return end
+    lastWatchClean = now
     for c in pairs(WatchedContainers) do
         if not c or not c.Parent then
-            WatchedContainers[c]=nil; OpenedContainers[c]=nil; PlayerOpened[c]=nil; LootCache[c]=nil; killDraw(c)
-            if PromptConns[c] then for _,cn in ipairs(PromptConns[c]) do pcall(function() cn:Disconnect() end) end; PromptConns[c]=nil end
-            if AttrConns[c]   then for _,cn in ipairs(AttrConns[c])   do pcall(function() cn:Disconnect() end) end; AttrConns[c]=nil   end
+            WatchedContainers[c] = nil
+            OpenedContainers[c]  = nil
+            PlayerOpened[c]      = nil
+            LootCache[c]         = nil
+            killDraw(c)
+            if PromptConns[c] then
+                for _, cn in ipairs(PromptConns[c]) do pcall(function() cn:Disconnect() end) end
+                PromptConns[c] = nil
+            end
+            if AttrConns[c] then
+                for _, cn in ipairs(AttrConns[c]) do pcall(function() cn:Disconnect() end) end
+                AttrConns[c] = nil
+            end
         end
     end
     for corpse in pairs(WatchedCorpses) do
         if not corpse or not corpse.Parent then
-            WatchedCorpses[corpse]=nil
-            if AttrConns[corpse] then for _,cn in ipairs(AttrConns[corpse]) do pcall(function() cn:Disconnect() end) end; AttrConns[corpse]=nil end
+            WatchedCorpses[corpse] = nil
+            if AttrConns[corpse] then
+                for _, cn in ipairs(AttrConns[corpse]) do pcall(function() cn:Disconnect() end) end
+                AttrConns[corpse] = nil
+            end
         end
     end
 end
 
+local KNOWN_EXACT = {
+    ["large abpopa box"]=true,["large abpopa crate"]=true,
+    ["small abpopa box"]=true,["small abpopa crate"]=true,
+    ["abpopa box"]=true,["abpopa crate"]=true,
+    ["military box"]=true,["military crate"]=true,
+    ["large military box"]=true,["small military box"]=true,
+    ["weapon box"]=true,["weapon crate"]=true,
+    ["ammo box"]=true,["ammo crate"]=true,
+    ["grenade crate"]=true,["grenade box"]=true,
+    ["satchel bag"]=true,["kgb satchel bag"]=true,["kgb satchel"]=true,
+    ["kgb bag"]=true,["sports bag"]=true,["weapon harness"]=true,
+    ["rucksack"]=true,["tactical bag"]=true,["army bag"]=true,
+    ["toolbox"]=true,["tool box"]=true,
+    ["modification station"]=true,["modification bench"]=true,
+    ["filing cabinet"]=true,["locker"]=true,
+    ["shipping crate"]=true,
+    ["large shipping crate"]=true,["small shipping crate"]=true,
+    ["military supply drop"]=true,["edf supply drop"]=true,
+    ["edf supply"]=true,["air drop"]=true,
+    ["supply drop"]=true,
+    ["med bag"]=true,["medical bag"]=true,["medkit"]=true,
+    ["first aid"]=true,["first aid kit"]=true,
+    ["crash bag"]=true,["lunchbox"]=true,
+    ["food crate"]=true,["ration"]=true,["provisions"]=true,
+    ["medical supply"]=true,["pharmacy"]=true,
+    ["fridge"]=true,["freezer"]=true,
+    ["hidden cache"]=true,["hidden stash"]=true,["stash"]=true,
+    ["cash register"]=true,["safe"]=true,
+    ["helix case"]=true,["organ cooler"]=true,
+    ["serum case"]=true,["stim box"]=true,
+    ["gift box"]=true,["small gift box"]=true,
+    ["medium gift box"]=true,["large gift box"]=true,
+    ["keychain"]=true,
+    ["pc"]=true,["computer"]=true,["computer case"]=true,
+    ["system unit"]=true,["pc case"]=true,
+    ["server"]=true,["server rack"]=true,
+    ["hacker computer"]=true,["laptop"]=true,["electronics"]=true,
+}
+
 local function isLootContainer(obj)
     if not obj:IsA("Model") and not obj:IsA("BasePart") then return false end
     if obj:GetAttribute("CanSpawnLoot") ~= nil then return true end
-    if KNOWN_EXACT[obj.Name:lower()] then return true end
+    local lo = obj.Name:lower()
+    if KNOWN_EXACT[lo] then return true end
     if obj:FindFirstChild("Inventory") then return true end
     return false
 end
 
-local CONTAINER_SCAN_ROOTS = {"Containers","Map","World","Level","Props","Loot","Objects","Interactables","Buildings","Lootables","Items","Static"}
+local CONTAINER_SCAN_ROOTS = {
+    "Containers","Map","World","Level","Props","Loot",
+    "Objects","Interactables","Buildings","Lootables","Items","Static",
+}
 
-local function scanLootFolder(folder, newCache, maxD, depth)
+local function scanFolder(folder, newCache, maxD, depth)
     if not folder or depth > 4 then return end
     for _, c in ipairs(folder:GetChildren()) do
         if OpenedContainers[c] then continue end
         if not isLootContainer(c) then
-            if c:IsA("Folder") or c:IsA("Model") then scanLootFolder(c, newCache, maxD, depth+1) end
+            if c:IsA("Folder") or c:IsA("Model") then
+                scanFolder(c, newCache, maxD, depth + 1)
+            end
             continue
         end
-        safeCallLoot(watchContainer, c)
-        if LootCFG.RemoveWhenOpened and (c:GetAttribute("CanSpawnLoot")==false or c:GetAttribute("IsOpened")==true) then
-            OpenedContainers[c]=true; killDraw(c); continue
+        lootSafeCall(watchContainer, c)
+        if LOOT_CFG.RemoveWhenOpened and
+           (c:GetAttribute("CanSpawnLoot") == false or c:GetAttribute("IsOpened") == true) then
+            OpenedContainers[c] = true; killDraw(c); continue
         end
-        local pos = lootGetPos(c); if not pos then continue end
-        local d   = lootDist(pos); if d > maxD then continue end
-        local cname = lootCleanName(c:GetAttribute("DisplayName"), c.Name)
+        local pos = getPos(c); if not pos then continue end
+        local d   = distFromLoot(pos); if d > maxD then continue end
+        local cname = cleanName(c:GetAttribute("DisplayName"), c.Name)
         local cat   = containerCategory(cname)
-        if cat=="military" and not LootCFG.ShowMilitary then continue end
-        if cat=="medical"  and not LootCFG.ShowMedical  then continue end
-        if cat=="hidden"   and not LootCFG.ShowHidden   then continue end
-        newCache[c] = {pos=pos, col=catColor(cat), ltype="container", cat=cat, dist=d, distStr=d.."m"}
+        if cat == "military" and not LOOT_CFG.ShowMilitary then continue end
+        if cat == "medical"  and not LOOT_CFG.ShowMedical  then continue end
+        if cat == "hidden"   and not LOOT_CFG.ShowHidden   then continue end
+        newCache[c] = {pos=pos, col=catColor(cat), ltype="container",
+                       cat=cat, dist=d, distStr=d.."m"}
     end
 end
 
@@ -1526,443 +1114,613 @@ local function tryScanFallback(newCache, maxD)
     for _, child in ipairs(Workspace:GetChildren()) do
         if child:IsA("Folder") or child:IsA("Model") then
             local lo = child.Name:lower()
-            if lo=="camera" or lo=="terrain" or lo=="nocollision" then continue end
-            scanLootFolder(child, newCache, maxD, 1)
+            if lo == "camera" or lo == "terrain" or lo == "nocollision" then continue end
+            scanFolder(child, newCache, maxD, 1)
         end
     end
 end
 
 local function updateLootCache()
-    refreshLootHRP(); local newCache={}; local maxD=LootCFG.MaxDist
-    if LootCFG.ShowContainers then
+    refreshLootHRP()
+    local newCache = {}
+    local maxD = LOOT_CFG.LootMaxDist
+
+    if LOOT_CFG.ShowContainers then
         for _, rootName in ipairs(CONTAINER_SCAN_ROOTS) do
-            scanLootFolder(Workspace:FindFirstChild(rootName), newCache, maxD, 1)
+            scanFolder(Workspace:FindFirstChild(rootName), newCache, maxD, 1)
         end
-        safeCallLoot(tryScanFallback, newCache, maxD)
+        lootSafeCall(tryScanFallback, newCache, maxD)
     end
+
     local droots = Workspace:FindFirstChild("DroppedItems")
     if droots then
         for _, dr in ipairs(droots:GetChildren()) do
             if OpenedContainers[dr] then continue end
-            local pos=lootGetPos(dr); if not pos then continue end
-            local dm =lootDist(pos);  if dm>maxD then continue end
-            local name=lootCleanName(dr:GetAttribute("DisplayName"),dr.Name)
-            local nlo=name:lower()
-            local isCorpse = dr:FindFirstChildOfClass("Humanoid")~=nil or nlo:find("corpse") or nlo:find("body") or nlo:find("bandit") or nlo:find("scav") or nlo:find("enemy") or nlo:find("npc")
+            local pos = getPos(dr); if not pos then continue end
+            local dm  = distFromLoot(pos); if dm > maxD then continue end
+            local name = cleanName(dr:GetAttribute("DisplayName"), dr.Name)
+            local nlo  = name:lower()
+            local isCorpse = dr:FindFirstChildOfClass("Humanoid") ~= nil
+                          or nlo:find("corpse") or nlo:find("body")
+                          or nlo:find("bandit") or nlo:find("scav")
+                          or nlo:find("enemy")  or nlo:find("npc")
             if isCorpse then
-                if not LootCFG.ShowCorpses then continue end
-                safeCallLoot(watchContainer,dr); safeCallLoot(watchCorpseInv,dr)
-                if LootCFG.RemoveWhenOpened and dr:GetAttribute("CanSpawnLoot")==false then OpenedContainers[dr]=true; killDraw(dr); continue end
-                local inv=dr:FindFirstChild("Inventory"); local cnt=inv and #inv:GetChildren() or 0
-                newCache[dr]={pos=pos,col=LootCFG.ColHidden,ltype="corpse",cat="hidden",dist=dm,distStr=dm.."m",label=name.." ("..cnt..")",arrow=true}
+                if not LOOT_CFG.ShowCorpses then continue end
+                lootSafeCall(watchContainer, dr)
+                lootSafeCall(watchCorpseInv, dr)
+                if LOOT_CFG.RemoveWhenOpened and dr:GetAttribute("CanSpawnLoot") == false then
+                    OpenedContainers[dr] = true; killDraw(dr); continue
+                end
+                local inv = dr:FindFirstChild("Inventory")
+                local cnt = inv and #inv:GetChildren() or 0
+                newCache[dr] = {pos=pos, col=LOOT_CFG.ColHidden, ltype="corpse",
+                                cat="hidden", dist=dm, distStr=dm.."m",
+                                label=name.." ("..cnt..")", arrow=true}
             else
-                if not LootCFG.ShowDrops then continue end
-                local v=0; local list=getItemsList()
-                if list then local item=list:FindFirstChild(name); if item and item:FindFirstChild("ItemProperties") then v=item.ItemProperties:GetAttribute("Price") or 0 end end
-                if LootCFG.MinValue>0 and v<LootCFG.MinValue then continue end
-                local cat=containerCategory(name)
-                newCache[dr]={pos=pos,col=catColor(cat),ltype="drop",cat=cat,dist=dm,distStr=dm.."m",label=name}
+                if not LOOT_CFG.ShowDrops then continue end
+                local v    = 0
+                local list = getItemsList()
+                if list then
+                    local item = list:FindFirstChild(name)
+                    if item and item:FindFirstChild("ItemProperties") then
+                        v = item.ItemProperties:GetAttribute("Price") or 0
+                    end
+                end
+                if LOOT_CFG.MinValue > 0 and v < LOOT_CFG.MinValue then continue end
+                local cat = containerCategory(name)
+                newCache[dr] = {pos=pos, col=catColor(cat), ltype="drop",
+                                cat=cat, dist=dm, distStr=dm.."m", label=name}
             end
         end
     end
-    local no=Workspace:FindFirstChild("NoCollision"); local ex=no and no:FindFirstChild("ExitLocations")
-    if ex and LootCFG.ShowExits then
+
+    local no = Workspace:FindFirstChild("NoCollision")
+    local ex = no and no:FindFirstChild("ExitLocations")
+    if ex and LOOT_CFG.ShowExits then
         for _, e in ipairs(ex:GetChildren()) do
-            local pos=lootGetPos(e); if not pos then continue end
-            local dm=lootDist(pos); if dm>maxD then continue end
-            local ename=lootCleanName(e:GetAttribute("DisplayName"),e.Name)
-            if ename=="Unknown" or ename=="" then ename="EXIT" end
-            newCache[e]={pos=pos,col=LootCFG.ColExit,ltype="exit",dist=dm,distStr=dm.."m",label=ename,arrow=true}
+            local pos = getPos(e); if not pos then continue end
+            local dm  = distFromLoot(pos); if dm > maxD then continue end
+            local ename = cleanName(e:GetAttribute("DisplayName"), e.Name)
+            if ename == "Unknown" or ename == "" then ename = "EXIT" end
+            newCache[e] = {pos=pos, col=LOOT_CFG.ColExit, ltype="exit",
+                           dist=dm, distStr=dm.."m", label=ename, arrow=true}
         end
     end
-    local qroot=Workspace:FindFirstChild("QuestItems")
-    if qroot and LootCFG.ShowQuests then
+
+    local qroot = Workspace:FindFirstChild("QuestItems")
+    if qroot and LOOT_CFG.ShowQuests then
         for _, q in ipairs(qroot:GetChildren()) do
-            if q:GetAttribute("Hidden")==true then continue end
-            local pos=lootGetPos(q); if not pos then continue end
-            local dm=lootDist(pos); if dm>maxD then continue end
-            local qname=lootCleanName(q:GetAttribute("DisplayName"),q.Name)
-            newCache[q]={pos=pos,col=LootCFG.ColQuest,ltype="quest",dist=dm,distStr=dm.."m",label=qname,arrow=true}
+            if q:GetAttribute("Hidden") == true then continue end
+            local pos = getPos(q); if not pos then continue end
+            local dm  = distFromLoot(pos); if dm > maxD then continue end
+            local qname = cleanName(q:GetAttribute("DisplayName"), q.Name)
+            newCache[q] = {pos=pos, col=LOOT_CFG.ColQuest, ltype="quest",
+                           dist=dm, distStr=dm.."m", label=qname, arrow=true}
         end
     end
-    LootCache=newCache; cleanWatchedContainers()
+
+    LootCache = newCache
+    cleanWatchedContainers()
 end
 
-local function ensureLootDraw(obj, col)
-    if LootDraw[obj] then return end
-    local cobj = CIRCLE_OK and D.new("Circle") or D.new("Square")
-    if CIRCLE_OK then cobj.NumSides=20 else cobj.Size=Vector2.new(LootCFG.LootDotRadius*2,LootCFG.LootDotRadius*2) end
-    cobj.Filled=true; cobj.Color=col; cobj.Visible=false
-    local ring = CIRCLE_OK and D.new("Circle") or D.new("Square")
-    if CIRCLE_OK then ring.NumSides=20; ring.Filled=false; ring.Thickness=1.5 else ring.Size=Vector2.new(LootCFG.LootDotRadius*2+3,LootCFG.LootDotRadius*2+3) end
-    ring.Color=Color3.new(0,0,0); ring.Visible=false
-    local lobj=D.new("Text"); lobj.Text=""; lobj.Center=true; lobj.Outline=true; lobj.OutlineColor=Color3.new(0,0,0); lobj.Font=DRAW_FONT; lobj.Color=col; lobj.Visible=false
-    local bg=D.new("Square"); bg.Filled=true; bg.Color=Color3.new(0,0,0); bg.Visible=false
-    local lineObj=D.new("Line"); lineObj.Thickness=1; lineObj.Visible=false
-    local arr=D.new("Triangle"); arr.Filled=true; arr.Color=col; arr.Visible=false
-    local arrBg=D.new("Triangle"); arrBg.Filled=false; arrBg.Color=Color3.new(0,0,0); arrBg.Thickness=1.5; arrBg.Visible=false
-    LootDraw[obj]={circle={obj=cobj},ring={obj=ring},lbl={obj=lobj},bg={obj=bg},line={obj=lineObj},arrow={obj=arr},arrowBg={obj=arrBg},lastTW=0,lastTH=0}
-end
-
-local function hideAllLoot(dd)
-    dd.circle.obj.Visible=false; dd.ring.obj.Visible=false; dd.lbl.obj.Visible=false
-    dd.bg.obj.Visible=false; dd.line.obj.Visible=false; dd.arrow.obj.Visible=false; dd.arrowBg.obj.Visible=false
-end
+local _lootSortBuf = {}
+local _lootSortN   = 0
 
 local function lootAlpha(dist, maxDist)
-    local t=math.clamp(dist/math.max(maxDist,1),0,1); local fs=math.clamp(LootCFG.LootFadeStart,0,0.99)
-    local fadeT=math.clamp((t-fs)/math.max(1-fs,0.01),0,1); local alpha=math.max(0.15,1-fadeT*fadeT)
-    local sz=math.floor(LootCFG.LootTextNear+(LootCFG.LootTextFar-LootCFG.LootTextNear)*t+0.5)
+    local t  = math.clamp(dist / math.max(maxDist, 1), 0, 1)
+    local fs = math.clamp(LOOT_CFG.LootFadeStart, 0, 0.99)
+    local fadeT = math.clamp((t - fs) / math.max(1 - fs, 0.01), 0, 1)
+    local alpha = math.max(0.15, 1 - fadeT * fadeT)
+    local sz    = math.floor(LOOT_CFG.LootTextNear + (LOOT_CFG.LootTextFar - LOOT_CFG.LootTextNear) * t + 0.5)
     return alpha, sz
 end
 
-local ARROW_HALF=8; local ARROW_LEN=14
-local function edgeArrowLoot(worldPos)
-    if not lootCam then return nil end
-    local vp=lootCam.ViewportSize; local cx,cy=vp.X*0.5,vp.Y*0.5; local margin=28
-    local sp=lootCam:WorldToViewportPoint(worldPos)
-    local dx,dy=sp.X-cx,sp.Y-cy; local len=math.sqrt(dx*dx+dy*dy); if len<1 then return nil end
-    dx,dy=dx/len,dy/len
-    local maxX=vp.X*0.5-margin; local maxY=vp.Y*0.5-margin
-    local scale=math.min(maxX/math.abs(dx+0.001),maxY/math.abs(dy+0.001))
-    return Vector2.new(cx+dx*scale,cy+dy*scale), math.atan2(dy,dx)
+local function edgeArrow(worldPos)
+    if not LootCam then return nil end
+    local vp     = LootCam.ViewportSize
+    local cx, cy = vp.X * 0.5, vp.Y * 0.5
+    local margin = 28
+    local sp     = LootCam:WorldToViewportPoint(worldPos)
+    local dx, dy = sp.X - cx, sp.Y - cy
+    local len    = math.sqrt(dx*dx + dy*dy)
+    if len < 1 then return nil end
+    dx, dy = dx/len, dy/len
+    local maxX = vp.X * 0.5 - margin
+    local maxY = vp.Y * 0.5 - margin
+    local scale = math.min(maxX / math.abs(dx + 0.001), maxY / math.abs(dy + 0.001))
+    return Vector2.new(cx + dx * scale, cy + dy * scale), math.atan2(dy, dx)
 end
 
-local function drawLootArrow(dd,pos2d,angle,col,alpha)
-    local ah=ARROW_HALF; local al=ARROW_LEN
-    local tipX=pos2d.X+math.cos(angle)*al; local tipY=pos2d.Y+math.sin(angle)*al
-    local b1X=pos2d.X+math.cos(angle+math.pi*0.75)*ah; local b1Y=pos2d.Y+math.sin(angle+math.pi*0.75)*ah
-    local b2X=pos2d.X+math.cos(angle-math.pi*0.75)*ah; local b2Y=pos2d.Y+math.sin(angle-math.pi*0.75)*ah
-    dd.arrow.obj.PointA=Vector2.new(tipX,tipY); dd.arrow.obj.PointB=Vector2.new(b1X,b1Y); dd.arrow.obj.PointC=Vector2.new(b2X,b2Y)
-    dd.arrow.obj.Color=col; dd.arrow.obj.Transparency=1-(alpha*0.85); dd.arrow.obj.Visible=true
-    dd.arrowBg.obj.PointA=Vector2.new(tipX,tipY); dd.arrowBg.obj.PointB=Vector2.new(b1X,b1Y); dd.arrowBg.obj.PointC=Vector2.new(b2X,b2Y)
-    dd.arrowBg.obj.Transparency=1-(alpha*0.5); dd.arrowBg.obj.Visible=true
+local function ensureDraw(obj, col)
+    if LootDraw[obj] then return end
+    if not D then return end
+
+    local cobj = CIRCLE_OK and D.new("Circle") or D.new("Square")
+    if CIRCLE_OK then cobj.NumSides = 20
+    else cobj.Size = Vector2.new(LOOT_CFG.LootDotRadius*2, LOOT_CFG.LootDotRadius*2) end
+    cobj.Filled = true; cobj.Color = col; cobj.Visible = false
+
+    local ring = CIRCLE_OK and D.new("Circle") or D.new("Square")
+    if CIRCLE_OK then ring.NumSides = 20; ring.Filled = false; ring.Thickness = 1.5
+    else ring.Size = Vector2.new(LOOT_CFG.LootDotRadius*2+3, LOOT_CFG.LootDotRadius*2+3) end
+    ring.Color = Color3.new(0,0,0); ring.Visible = false
+
+    local lobj = D.new("Text")
+    lobj.Text = ""; lobj.Center = true; lobj.Outline = true
+    lobj.OutlineColor = Color3.new(0,0,0); lobj.Font = FONT
+    lobj.Color = col; lobj.Visible = false
+
+    local bg = D.new("Square")
+    bg.Filled = true; bg.Color = Color3.new(0,0,0); bg.Visible = false
+
+    local lineObj = D.new("Line")
+    lineObj.Thickness = 1; lineObj.Visible = false
+
+    local arr = D.new("Triangle")
+    arr.Filled = true; arr.Color = col; arr.Visible = false
+
+    local arrBg = D.new("Triangle")
+    arrBg.Filled = false; arrBg.Color = Color3.new(0,0,0)
+    arrBg.Thickness = 1.5; arrBg.Visible = false
+
+    LootDraw[obj] = {
+        circle  = {obj=cobj},
+        ring    = {obj=ring},
+        lbl     = {obj=lobj},
+        bg      = {obj=bg},
+        line    = {obj=lineObj},
+        arrow   = {obj=arr},
+        arrowBg = {obj=arrBg},
+        lastTW  = 0, lastTH = 0,
+    }
 end
 
-local _sortBuf={}; local _sortN=0
+local function hideAll(dd)
+    dd.circle.obj.Visible  = false
+    dd.ring.obj.Visible    = false
+    dd.lbl.obj.Visible     = false
+    dd.bg.obj.Visible      = false
+    dd.line.obj.Visible    = false
+    dd.arrow.obj.Visible   = false
+    dd.arrowBg.obj.Visible = false
+end
+
+local ARROW_HALF = 8
+local ARROW_LEN  = 14
+
+local function drawArrow(dd, pos2d, angle, col, alpha)
+    local ah  = ARROW_HALF
+    local al  = ARROW_LEN
+    local tipX  = pos2d.X + math.cos(angle) * al
+    local tipY  = pos2d.Y + math.sin(angle) * al
+    local b1X   = pos2d.X + math.cos(angle + math.pi*0.75) * ah
+    local b1Y   = pos2d.Y + math.sin(angle + math.pi*0.75) * ah
+    local b2X   = pos2d.X + math.cos(angle - math.pi*0.75) * ah
+    local b2Y   = pos2d.Y + math.sin(angle - math.pi*0.75) * ah
+
+    dd.arrow.obj.PointA    = Vector2.new(tipX, tipY)
+    dd.arrow.obj.PointB    = Vector2.new(b1X,  b1Y)
+    dd.arrow.obj.PointC    = Vector2.new(b2X,  b2Y)
+    dd.arrow.obj.Color     = col
+    dd.arrow.obj.Transparency = 1 - (alpha * 0.85)
+    dd.arrow.obj.Visible   = true
+
+    dd.arrowBg.obj.PointA  = Vector2.new(tipX, tipY)
+    dd.arrowBg.obj.PointB  = Vector2.new(b1X,  b1Y)
+    dd.arrowBg.obj.PointC  = Vector2.new(b2X,  b2Y)
+    dd.arrowBg.obj.Transparency = 1 - (alpha * 0.5)
+    dd.arrowBg.obj.Visible = true
+end
 
 local function drawLootLayer()
-    if not lootCam or not LootCFG.Enabled then return end
-    killDrawDead(); _sortN=0
-    for obj,data in pairs(LootCache) do _sortN+=1; _sortBuf[_sortN]={obj=obj,data=data} end
-    for i=_sortN+1,#_sortBuf do _sortBuf[i]=nil end
-    if _sortN>1 then table.sort(_sortBuf,function(a,b) return (a and a.data and a.data.dist or 0)>(b and b.data and b.data.dist or 0) end) end
-    local maxV=LootCFG.MaxLootVisible; local startI=_sortN>maxV and (_sortN-maxV+1) or 1
-    local maxD=LootCFG.MaxDist; local textMax=LootCFG.TextMaxDist; local vp=lootCam.ViewportSize
-    for idx=1,_sortN do
-        local entry=_sortBuf[idx]; if not entry then continue end
-        local obj,data=entry.obj,entry.data
-        ensureLootDraw(obj,data.col); local dd=LootDraw[obj]
-        if idx<startI then hideAllLoot(dd); continue end
-        local dist=data.dist or 0; local col=data.col
-        local alpha,textSz=lootAlpha(dist,maxD)
-        local rad=LootCFG.LootDotRadius
-        if data.cat=="hidden" or data.ltype=="corpse" then rad=rad+2 end
-        local sp,onScreen=lootW2S(data.pos+Vector3.new(0,1.5,0))
+    if not LootCam or not LOOT_CFG.LootEnabled or not D then return end
+    killDrawDead()
+
+    _lootSortN = 0
+    for obj, data in pairs(LootCache) do
+        _lootSortN = _lootSortN + 1
+        _lootSortBuf[_lootSortN] = {obj=obj, data=data}
+    end
+    for i = _lootSortN + 1, #_lootSortBuf do _lootSortBuf[i] = nil end
+
+    if _lootSortN > 1 then
+        table.sort(_lootSortBuf, function(a, b)
+            return (a and a.data and a.data.dist or 0) > (b and b.data and b.data.dist or 0)
+        end)
+    end
+
+    local maxV    = LOOT_CFG.MaxLootVisible
+    local startI  = _lootSortN > maxV and (_lootSortN - maxV + 1) or 1
+    local maxD    = LOOT_CFG.LootMaxDist
+    local textMax = LOOT_CFG.TextMaxDist
+    local vp      = LootCam.ViewportSize
+
+    for idx = 1, _lootSortN do
+        local entry = _lootSortBuf[idx]; if not entry then continue end
+        local obj, data = entry.obj, entry.data
+        ensureDraw(obj, data.col)
+        local dd = LootDraw[obj]
+        if not dd then continue end
+
+        if idx < startI then hideAll(dd); continue end
+
+        local dist  = data.dist or 0
+        local col   = data.col
+        local alpha, textSz = lootAlpha(dist, maxD)
+        local rad   = LOOT_CFG.LootDotRadius
+
+        local cat = data.cat or ""
+        if cat == "hidden" or data.ltype == "corpse" then rad = rad + 2 end
+
+        local sp, onScreen = lootW2S(data.pos + Vector3.new(0, 1.5, 0))
+
         if not onScreen then
-            local wantArrow=LootCFG.ShowArrows and data.arrow
-            if not wantArrow and LootCFG.ShowArrows and not LootCFG.ArrowOnlyImportant then wantArrow=true end
+            local wantArrow = LOOT_CFG.ShowArrows and data.arrow
+            if not wantArrow and LOOT_CFG.ShowArrows and not LOOT_CFG.ArrowOnlyImportant then
+                wantArrow = true
+            end
             if wantArrow then
-                local ap,angle=edgeArrowLoot(data.pos+Vector3.new(0,1.5,0))
+                local ap, angle = edgeArrow(data.pos + Vector3.new(0,1.5,0))
                 if ap then
-                    hideAllLoot(dd); drawLootArrow(dd,ap,angle,col,math.max(0.4,alpha))
-                    dd.lbl.obj.Text=data.distStr or (dist.."m"); dd.lbl.obj.Color=col
-                    dd.lbl.obj.Position=Vector2.new(ap.X,ap.Y-14); dd.lbl.obj.Size=textSz
-                    dd.lbl.obj.Transparency=1-math.max(0.4,alpha); dd.lbl.obj.Visible=true; continue
+                    hideAll(dd)
+                    drawArrow(dd, ap, angle, col, math.max(0.4, alpha))
+                    dd.lbl.obj.Text         = data.distStr or (dist.."m")
+                    dd.lbl.obj.Color        = col
+                    dd.lbl.obj.Position     = Vector2.new(ap.X, ap.Y - 14)
+                    dd.lbl.obj.Size         = textSz
+                    dd.lbl.obj.Transparency = 1 - math.max(0.4, alpha)
+                    dd.lbl.obj.Visible      = true
+                    continue
                 end
             end
-            hideAllLoot(dd); continue
+            hideAll(dd); continue
         end
-        dd.arrow.obj.Visible=false; dd.arrowBg.obj.Visible=false; dd.line.obj.Visible=false
-        local circleTrans=1-alpha
-        dd.circle.obj.Color=col; dd.circle.obj.Transparency=circleTrans; dd.circle.obj.Visible=true
+
+        dd.arrow.obj.Visible   = false
+        dd.arrowBg.obj.Visible = false
+        dd.line.obj.Visible    = false
+
+        local circleTrans = 1 - alpha
+        dd.circle.obj.Color        = col
+        dd.circle.obj.Transparency = circleTrans
+        dd.circle.obj.Visible      = true
         if CIRCLE_OK then
-            dd.circle.obj.Position=sp; dd.circle.obj.Radius=rad
-            dd.ring.obj.Position=sp; dd.ring.obj.Radius=rad+1.5
+            dd.circle.obj.Position = sp
+            dd.circle.obj.Radius   = rad
+            dd.ring.obj.Position   = sp
+            dd.ring.obj.Radius     = rad + 1.5
         else
-            local sz2=rad*2; dd.circle.obj.Size=Vector2.new(sz2,sz2); dd.circle.obj.Position=Vector2.new(sp.X-rad,sp.Y-rad)
-            dd.ring.obj.Size=Vector2.new(sz2+3,sz2+3); dd.ring.obj.Position=Vector2.new(sp.X-rad-1.5,sp.Y-rad-1.5)
+            local sz2 = rad * 2
+            dd.circle.obj.Size     = Vector2.new(sz2, sz2)
+            dd.circle.obj.Position = Vector2.new(sp.X - rad, sp.Y - rad)
+            dd.ring.obj.Size       = Vector2.new(sz2+3, sz2+3)
+            dd.ring.obj.Position   = Vector2.new(sp.X - rad - 1.5, sp.Y - rad - 1.5)
         end
-        dd.ring.obj.Transparency=math.min(1,circleTrans+0.25); dd.ring.obj.Visible=true
-        if LootCFG.ShowLootLines and data.ltype=="drop" then
-            dd.line.obj.From=Vector2.new(vp.X*0.5,vp.Y-4); dd.line.obj.To=sp
-            dd.line.obj.Color=col; dd.line.obj.Transparency=math.clamp(circleTrans+0.15,0.1,0.75); dd.line.obj.Visible=true
+        dd.ring.obj.Transparency = math.min(1, circleTrans + 0.25)
+        dd.ring.obj.Visible      = true
+
+        if LOOT_CFG.ShowLootLines and data.ltype == "drop" then
+            dd.line.obj.From        = Vector2.new(vp.X * 0.5, vp.Y - 4)
+            dd.line.obj.To          = sp
+            dd.line.obj.Color       = col
+            dd.line.obj.Transparency = math.clamp(circleTrans + 0.15, 0.1, 0.75)
+            dd.line.obj.Visible     = true
         end
-        if dist<=textMax then
-            local tb=dd.lbl.obj.TextBounds
-            if tb and tb.X>0 and tb.Y>0 then dd.lastTW=tb.X; dd.lastTH=tb.Y
-            elseif dd.lastTW==0 then dd.lastTW=#(data.distStr or "000m")*(textSz*0.58); dd.lastTH=textSz end
-            local tw,th=dd.lastTW,dd.lastTH; local pad=2; local ty=sp.Y+rad+3+th*0.5
-            dd.lbl.obj.Text=data.distStr or (dist.."m"); dd.lbl.obj.Color=col
-            dd.lbl.obj.Position=Vector2.new(sp.X,ty); dd.lbl.obj.Size=textSz
-            dd.lbl.obj.Transparency=circleTrans; dd.lbl.obj.Visible=true
-            dd.bg.obj.Size=Vector2.new(tw+pad*2,th+pad*2)
-            dd.bg.obj.Position=Vector2.new(sp.X-(tw+pad*2)*0.5,ty-th*0.5-pad)
-            dd.bg.obj.Transparency=math.min(1,circleTrans+0.4); dd.bg.obj.Visible=true
-        else dd.lbl.obj.Visible=false; dd.bg.obj.Visible=false end
+
+        if dist <= textMax then
+            local tb = dd.lbl.obj.TextBounds
+            if tb and tb.X > 0 and tb.Y > 0 then
+                dd.lastTW = tb.X; dd.lastTH = tb.Y
+            elseif dd.lastTW == 0 then
+                dd.lastTW = #(data.distStr or "000m") * (textSz * 0.58)
+                dd.lastTH = textSz
+            end
+            local tw, th = dd.lastTW, dd.lastTH
+            local pad    = 2
+            local ty     = sp.Y + rad + 3 + th * 0.5
+
+            dd.lbl.obj.Text         = data.distStr or (dist.."m")
+            dd.lbl.obj.Color        = col
+            dd.lbl.obj.Position     = Vector2.new(sp.X, ty)
+            dd.lbl.obj.Size         = textSz
+            dd.lbl.obj.Transparency = circleTrans
+            dd.lbl.obj.Visible      = true
+
+            dd.bg.obj.Size          = Vector2.new(tw + pad*2, th + pad*2)
+            dd.bg.obj.Position      = Vector2.new(sp.X - (tw + pad*2)*0.5, ty - th*0.5 - pad)
+            dd.bg.obj.Transparency  = math.min(1, circleTrans + 0.4)
+            dd.bg.obj.Visible       = true
+        else
+            dd.lbl.obj.Visible = false
+            dd.bg.obj.Visible  = false
+        end
     end
 end
 
--- ════════════════════════════════════════════════════════════════════
--- RENDER LOOPS
--- ════════════════════════════════════════════════════════════════════
-RunService.RenderStepped:Connect(function(dt)
-    if ESP_Config.Enabled  then SafeCall(updateESP, dt) end
+-- ═══════════════════════════════════════════════════════════
+-- UNIFIED RAYFIELD GUI
+-- ═══════════════════════════════════════════════════════════
+local Window = Rayfield:CreateWindow({
+    Name              = "Project Delta — Bench Tools",
+    LoadingTitle      = "olliE's bench",
+    LoadingSubtitle   = "Time · Weather · Crosshair · ESP · Loot",
+    ConfigurationSaving = {
+        Enabled    = true,
+        FolderName = "DeltaBench",
+        FileName   = "unified_config",
+    },
+    Discord   = { Enabled = false },
+    KeySystem = false,
+})
+
+-- ── TAB: ВРЕМЯ ───────────────────────────────────────────
+local TimeTab = Window:CreateTab("Время", nil)
+TimeTab:CreateSection("Управление временем")
+TimeTab:CreateSlider({
+    Name        = "Час (ClockTime)",
+    Range       = {0, 24},
+    Increment   = 0.1,
+    Suffix      = " ч",
+    CurrentValue = Lighting.ClockTime,
+    Flag        = "clockSlider",
+    Callback    = function(v)
+        State.targetClock   = v
+        if not State.fullbright then State.weatherOverride = true end
+        Lighting.ClockTime = v
+    end,
+})
+TimeTab:CreateSection("Быстрый выбор")
+TimeTab:CreateButton({ Name = "🌅  Рассвет  (06:00)", Callback = function()
+    State.targetClock = 6; State.weatherOverride = true; Lighting.ClockTime = 6
+end })
+TimeTab:CreateButton({ Name = "☀️  День    (14:00)", Callback = function()
+    State.targetClock = 14; State.weatherOverride = true; Lighting.ClockTime = 14
+end })
+TimeTab:CreateButton({ Name = "🌆  Закат   (18:30)", Callback = function()
+    State.targetClock = 18.5; State.weatherOverride = true; Lighting.ClockTime = 18.5
+end })
+TimeTab:CreateButton({ Name = "🌙  Ночь    (00:00)", Callback = function()
+    State.targetClock = 0; State.weatherOverride = true; Lighting.ClockTime = 0
+end })
+
+-- ── TAB: ПОГОДА ──────────────────────────────────────────
+local WeatherTab = Window:CreateTab("Погода", nil)
+WeatherTab:CreateSection("Контроль окружения")
+WeatherTab:CreateToggle({
+    Name = "Удерживать погоду", CurrentValue = false, Flag = "weatherLock",
+    Callback = function(v)
+        State.weatherOverride = v
+        if v then
+            State.targetClock      = Lighting.ClockTime
+            State.targetBrightness = Lighting.Brightness
+            State.targetFogEnd     = Lighting.FogEnd
+            State.targetAmbient    = Lighting.Ambient
+            State.targetOutdoor    = Lighting.OutdoorAmbient
+        end
+    end,
+})
+WeatherTab:CreateToggle({
+    Name = "Fullbright (максимальная видимость)", CurrentValue = false, Flag = "fullbrightToggle",
+    Callback = function(v)
+        State.fullbright = v
+        if v then
+            State.savedShadows    = Lighting.GlobalShadows
+            State.weatherOverride = false
+        else
+            Lighting.GlobalShadows = State.savedShadows
+        end
+    end,
+})
+WeatherTab:CreateSection("Параметры")
+WeatherTab:CreateSlider({ Name = "Яркость (Brightness)", Range = {0,5}, Increment = 0.1, CurrentValue = Lighting.Brightness, Flag = "brightnessSlider",
+    Callback = function(v) State.targetBrightness = v; State.weatherOverride = true; Lighting.Brightness = v end })
+WeatherTab:CreateSlider({ Name = "Дальность тумана (FogEnd)", Range = {0,100000}, Increment = 500, CurrentValue = Lighting.FogEnd, Flag = "fogSlider",
+    Callback = function(v) State.targetFogEnd = v; State.weatherOverride = true; Lighting.FogEnd = v end })
+WeatherTab:CreateColorPicker({ Name = "Ambient", Color = Lighting.Ambient, Flag = "ambientPicker",
+    Callback = function(c) State.targetAmbient = c; State.weatherOverride = true; Lighting.Ambient = c end })
+WeatherTab:CreateColorPicker({ Name = "OutdoorAmbient", Color = Lighting.OutdoorAmbient, Flag = "outdoorPicker",
+    Callback = function(c) State.targetOutdoor = c; State.weatherOverride = true; Lighting.OutdoorAmbient = c end })
+WeatherTab:CreateSection("Сброс")
+WeatherTab:CreateButton({ Name = "⟳  Сбросить — вернуть серверные значения", Callback = function()
+    State.weatherOverride = false; State.fullbright = false
+    Lighting.GlobalShadows = State.savedShadows
+    Rayfield:Notify({ Title = "Погода сброшена", Content = "Сервер вернул управление", Duration = 2 })
+end })
+
+-- ── TAB: ПРИЦЕЛ ──────────────────────────────────────────
+local CrossTab = Window:CreateTab("Прицел", nil)
+CrossTab:CreateSection("Основное")
+CrossTab:CreateToggle({ Name = "Включить прицел", CurrentValue = true, Flag = "crossEnabled",
+    Callback = function(v) State.crossEnabled = v; applyCrosshair() end })
+CrossTab:CreateDropdown({ Name = "Стиль", Options = {"Точка","Крест","Крест + Точка","T-образный"}, CurrentOption = {"Точка"}, Flag = "crossStyle",
+    Callback = function(option)
+        local opt = type(option) == "table" and option[1] or option
+        local map = { ["Точка"]="Dot", ["Крест"]="Cross", ["Крест + Точка"]="CrossDot", ["T-образный"]="T" }
+        State.crossStyle = map[opt] or "Dot"; applyCrosshair()
+    end })
+CrossTab:CreateColorPicker({ Name = "Цвет прицела", Color = State.crossColor, Flag = "crossColor",
+    Callback = function(c) State.crossColor = c; applyCrosshair() end })
+CrossTab:CreateToggle({ Name = "Чёрная обводка (outline)", CurrentValue = true, Flag = "crossOutline",
+    Callback = function(v) State.crossOutline = v; applyCrosshair() end })
+CrossTab:CreateSection("Размеры")
+CrossTab:CreateSlider({ Name = "Толщина линий / Размер точки", Range = {1,8}, Increment = 1, CurrentValue = 2, Flag = "crossThick",
+    Callback = function(v) State.crossThick = v; applyCrosshair() end })
+CrossTab:CreateSlider({ Name = "Длина луча", Range = {2,30}, Increment = 1, CurrentValue = 8, Flag = "crossLen",
+    Callback = function(v) State.crossLen = v; applyCrosshair() end })
+CrossTab:CreateSlider({ Name = "Зазор от центра", Range = {0,20}, Increment = 1, CurrentValue = 4, Flag = "crossGap",
+    Callback = function(v) State.crossGap = v; applyCrosshair() end })
+CrossTab:CreateSection("Прозрачность")
+CrossTab:CreateSlider({ Name = "Непрозрачность (%)", Range = {10,100}, Increment = 5, Suffix = "%", CurrentValue = 100, Flag = "crossOpacity",
+    Callback = function(v) State.crossOpacity = v / 100; applyCrosshair() end })
+CrossTab:CreateSection("Быстрые пресеты")
+CrossTab:CreateButton({ Name = "Пресет — Точка (компактный)", Callback = function()
+    State.crossStyle="Dot"; State.crossThick=3; State.crossGap=0; State.crossLen=8; State.crossOpacity=1
+    applyCrosshair(); Rayfield:Notify({Title="Прицел", Content="Пресет: Точка", Duration=1.5})
+end })
+CrossTab:CreateButton({ Name = "Пресет — Крест (тактический)", Callback = function()
+    State.crossStyle="CrossDot"; State.crossThick=1; State.crossGap=3; State.crossLen=10; State.crossOpacity=1
+    applyCrosshair(); Rayfield:Notify({Title="Прицел", Content="Пресет: Тактический крест", Duration=1.5})
+end })
+CrossTab:CreateButton({ Name = "Пресет — T-образный", Callback = function()
+    State.crossStyle="T"; State.crossThick=2; State.crossGap=2; State.crossLen=8; State.crossOpacity=1
+    applyCrosshair(); Rayfield:Notify({Title="Прицел", Content="Пресет: T-образный", Duration=1.5})
+end })
+
+-- ── TAB: ESP ─────────────────────────────────────────────
+local ESPTab      = Window:CreateTab("ESP",      4483362458)
+local ColorTab    = Window:CreateTab("ESP Colors", 4483362458)
+local ESPConfigTab= Window:CreateTab("ESP Config", 4483362458)
+
+ESPTab:CreateSection("General")
+ESPTab:CreateToggle({ Name="Enable ESP", CurrentValue=false, Flag="ESP_Enabled",
+    Callback=function(s)
+        ESP_CONFIG.Enabled = s
+        if s then refreshTargets() else clearAllESP() end
+        fovCircle.Visible = false; snapLine.Visible = false
+    end })
+ESPTab:CreateSection("Targets")
+ESPTab:CreateToggle({ Name="Players", CurrentValue=true, Flag="Show_Players",
+    Callback=function(s) ESP_CONFIG.ShowPlayers=s; if ESP_CONFIG.Enabled then refreshTargets() end end })
+ESPTab:CreateToggle({ Name="Hostile NPCs Only", CurrentValue=true, Flag="Show_NPCs",
+    Callback=function(s) ESP_CONFIG.ShowNPCs=s; if ESP_CONFIG.Enabled then refreshTargets() end end })
+ESPTab:CreateSection("Visuals")
+ESPTab:CreateToggle({ Name="Box",        CurrentValue=true, Flag="Show_Box",      Callback=function(s) ESP_CONFIG.ShowBox=s      end })
+ESPTab:CreateToggle({ Name="Line",       CurrentValue=true, Flag="Show_Line",     Callback=function(s) ESP_CONFIG.ShowLine=s     end })
+ESPTab:CreateToggle({ Name="Name",       CurrentValue=true, Flag="Show_Name",     Callback=function(s) ESP_CONFIG.ShowName=s     end })
+ESPTab:CreateToggle({ Name="Distance",   CurrentValue=true, Flag="Show_Distance", Callback=function(s) ESP_CONFIG.ShowDistance=s end })
+ESPTab:CreateToggle({ Name="Health",     CurrentValue=true, Flag="Show_Health",   Callback=function(s) ESP_CONFIG.ShowHealth=s   end })
+ESPTab:CreateToggle({ Name="Head Dot",   CurrentValue=true, Flag="Show_HeadDot",  Callback=function(s) ESP_CONFIG.ShowHeadDot=s  end })
+ESPTab:CreateToggle({ Name="Snap Line",  CurrentValue=true, Flag="Show_Snap",     Callback=function(s) ESP_CONFIG.ShowSnapLine=s end })
+ESPTab:CreateToggle({ Name="FOV Circle", CurrentValue=true, Flag="Show_FOV",
+    Callback=function(s)
+        ESP_CONFIG.ShowFOVCircle = s
+        fovCircle.Visible = s and ESP_CONFIG.Enabled
+    end })
+
+ESPConfigTab:CreateSection("Box Scaling")
+ESPConfigTab:CreateToggle({ Name="Dynamic Box Size", CurrentValue=true, Flag="Box_Scaling",
+    Callback=function(s) ESP_CONFIG.BoxScaling=s end })
+ESPConfigTab:CreateSlider({ Name="Base Box Width",  Range={20,100}, Increment=5, CurrentValue=40, Flag="Base_Box_W",
+    Callback=function(v) ESP_CONFIG.BaseBoxWidth=v  end })
+ESPConfigTab:CreateSlider({ Name="Base Box Height", Range={30,150}, Increment=5, CurrentValue=70, Flag="Base_Box_H",
+    Callback=function(v) ESP_CONFIG.BaseBoxHeight=v end })
+ESPConfigTab:CreateSection("Name Background")
+ESPConfigTab:CreateToggle({ Name="Show Background", CurrentValue=true, Flag="Name_BG",
+    Callback=function(s) ESP_CONFIG.NameBackground=s end })
+ESPConfigTab:CreateSlider({ Name="Background Transparency", Range={0,1}, Increment=0.05, CurrentValue=0.5, Flag="Name_BG_T",
+    Callback=function(v) ESP_CONFIG.NameBgTransparency=v end })
+ESPConfigTab:CreateSlider({ Name="Background Padding", Range={0,10}, Increment=1, CurrentValue=3, Flag="Name_BG_P",
+    Callback=function(v) ESP_CONFIG.NameBgPadding=v end })
+ESPConfigTab:CreateSection("Range & FOV")
+ESPConfigTab:CreateSlider({ Name="Max Distance", Range={100,10000}, Increment=100, Suffix="studs", CurrentValue=5000, Flag="Max_Distance",
+    Callback=function(v) ESP_CONFIG.MaxDistance=v end })
+ESPConfigTab:CreateSlider({ Name="FOV Radius", Range={30,400}, Increment=10, Suffix="px", CurrentValue=120, Flag="FOV_Radius",
+    Callback=function(v) ESP_CONFIG.FOVRadius=v; fovCircle.Radius=v end })
+ESPConfigTab:CreateSlider({ Name="Warn Distance", Range={10,300}, Increment=5, Suffix="studs", CurrentValue=50, Flag="Warn_Dist",
+    Callback=function(v) ESP_CONFIG.WarnDistance=v end })
+
+ColorTab:CreateSection("Player ESP")
+ColorTab:CreateColorPicker({ Name="Player Color", Color=ESP_CONFIG.PlayerColor, Flag="Player_Color",
+    Callback=function(c) ESP_CONFIG.PlayerColor=c end })
+ColorTab:CreateToggle({ Name="Player RGB", CurrentValue=false, Flag="Player_RGB",
+    Callback=function(s) ESP_CONFIG.PlayerRGB=s end })
+ColorTab:CreateSlider({ Name="Player RGB Speed", Range={0.1,5}, Increment=0.1, CurrentValue=1, Flag="Player_RGB_Speed",
+    Callback=function(v) ESP_CONFIG.PlayerRGBSpeed=v end })
+ColorTab:CreateSection("NPC ESP")
+ColorTab:CreateColorPicker({ Name="NPC Color", Color=ESP_CONFIG.NPCColor, Flag="NPC_Color",
+    Callback=function(c) ESP_CONFIG.NPCColor=c end })
+ColorTab:CreateToggle({ Name="NPC RGB", CurrentValue=false, Flag="NPC_RGB",
+    Callback=function(s) ESP_CONFIG.NPCRGB=s end })
+ColorTab:CreateSlider({ Name="NPC RGB Speed", Range={0.1,5}, Increment=0.1, CurrentValue=1, Flag="NPC_RGB_Speed",
+    Callback=function(v) ESP_CONFIG.NPCRGBSpeed=v end })
+ColorTab:CreateSection("Warn Color")
+ColorTab:CreateColorPicker({ Name="Close Enemy Color", Color=ESP_CONFIG.WarnColor, Flag="Warn_Color",
+    Callback=function(c) ESP_CONFIG.WarnColor=c end })
+
+-- ── TAB: LOOT ESP ────────────────────────────────────────
+local TabLoot   = Window:CreateTab("Loot",    4483362458)
+local TabFilter = Window:CreateTab("Loot Filters", 4483362458)
+local TabVisual = Window:CreateTab("Loot Visuals", 4483362458)
+local TabColors = Window:CreateTab("Loot Colors",  4483362458)
+
+TabLoot:CreateSection("General")
+TabLoot:CreateToggle({ Name="Enable Loot ESP", CurrentValue=LOOT_CFG.LootEnabled, Flag="Loot_Enabled",
+    Callback=function(s) LOOT_CFG.LootEnabled=s end })
+TabLoot:CreateSection("Scan Range")
+TabLoot:CreateSlider({ Name="Max Distance", Range={50,1000}, Increment=25, Suffix="m", CurrentValue=300, Flag="Loot_MaxDist",
+    Callback=function(v) LOOT_CFG.LootMaxDist=v end })
+TabLoot:CreateSlider({ Name="Max Visible", Range={5,200}, Increment=5, CurrentValue=60, Flag="Loot_MaxVisible",
+    Callback=function(v) LOOT_CFG.MaxLootVisible=v end })
+TabLoot:CreateSection("Price Filter (Drops)")
+TabLoot:CreateSlider({ Name="Min Item Price", Range={0,10000}, Increment=100, CurrentValue=0, Flag="Loot_MinValue",
+    Callback=function(v) LOOT_CFG.MinValue=v end })
+
+TabFilter:CreateSection("Types")
+TabFilter:CreateToggle({ Name="Containers", CurrentValue=true, Flag="Show_Containers", Callback=function(s) LOOT_CFG.ShowContainers=s end })
+TabFilter:CreateToggle({ Name="Corpses (Red)", CurrentValue=true, Flag="Show_Corpses", Callback=function(s) LOOT_CFG.ShowCorpses=s end })
+TabFilter:CreateToggle({ Name="Drops", CurrentValue=true, Flag="Show_Drops", Callback=function(s) LOOT_CFG.ShowDrops=s end })
+TabFilter:CreateToggle({ Name="Exits (Green)", CurrentValue=true, Flag="Show_Exits", Callback=function(s) LOOT_CFG.ShowExits=s end })
+TabFilter:CreateToggle({ Name="Quests (Purple)", CurrentValue=true, Flag="Show_Quests", Callback=function(s) LOOT_CFG.ShowQuests=s end })
+TabFilter:CreateSection("Container Categories")
+TabFilter:CreateToggle({ Name="Military — Yellow", CurrentValue=true, Flag="Show_Military", Callback=function(s) LOOT_CFG.ShowMilitary=s end })
+TabFilter:CreateToggle({ Name="Medical — Green", CurrentValue=true, Flag="Show_Medical", Callback=function(s) LOOT_CFG.ShowMedical=s end })
+TabFilter:CreateToggle({ Name="Hidden/Rich — Red", CurrentValue=true, Flag="Show_Hidden", Callback=function(s) LOOT_CFG.ShowHidden=s end })
+TabFilter:CreateSection("Behavior")
+TabFilter:CreateToggle({ Name="Remove When Opened", CurrentValue=true, Flag="Remove_Opened", Callback=function(s) LOOT_CFG.RemoveWhenOpened=s end })
+TabFilter:CreateToggle({ Name="Draw Lines (Drops)", CurrentValue=false, Flag="Show_Lines", Callback=function(s) LOOT_CFG.ShowLootLines=s end })
+
+TabVisual:CreateSection("Circle Size")
+TabVisual:CreateSlider({ Name="Dot Radius", Range={2,16}, Increment=1, CurrentValue=5, Flag="Dot_Radius", Callback=function(v) LOOT_CFG.LootDotRadius=v end })
+TabVisual:CreateSlider({ Name="Text Near Size", Range={7,22}, Increment=1, CurrentValue=13, Flag="Text_Near", Callback=function(v) LOOT_CFG.LootTextNear=v end })
+TabVisual:CreateSlider({ Name="Text Far Size", Range={5,18}, Increment=1, CurrentValue=9, Flag="Text_Far", Callback=function(v) LOOT_CFG.LootTextFar=v end })
+TabVisual:CreateSection("Distance & Fade")
+TabVisual:CreateSlider({ Name="Text Max Dist", Range={20,1000}, Increment=10, CurrentValue=300, Flag="Text_MaxDist", Callback=function(v) LOOT_CFG.TextMaxDist=v end })
+TabVisual:CreateSlider({ Name="Fade Start %", Range={0,90}, Increment=5, CurrentValue=70, Flag="Fade_Start", Callback=function(v) LOOT_CFG.LootFadeStart=v/100 end })
+TabVisual:CreateSection("Off-Screen Arrows")
+TabVisual:CreateToggle({ Name="Show Arrows (Exits/Quests/Hidden)", CurrentValue=true, Flag="Show_Arrows",
+    Callback=function(s) LOOT_CFG.ShowArrows=s end })
+TabVisual:CreateToggle({ Name="Arrows Only for Important", CurrentValue=true, Flag="Arrow_Important",
+    Callback=function(s) LOOT_CFG.ArrowOnlyImportant=s end })
+
+TabColors:CreateSection("Military (Yellow)")
+TabColors:CreateColorPicker({ Name="Military", Color=LOOT_CFG.ColMilitary, Flag="Col_Military",
+    Callback=function(c) LOOT_CFG.ColMilitary=c end })
+TabColors:CreateSection("Medical / Food (Green)")
+TabColors:CreateColorPicker({ Name="Medical", Color=LOOT_CFG.ColMedical, Flag="Col_Medical",
+    Callback=function(c) LOOT_CFG.ColMedical=c end })
+TabColors:CreateSection("Hidden / Corpses / Rich (Red)")
+TabColors:CreateColorPicker({ Name="Hidden", Color=LOOT_CFG.ColHidden, Flag="Col_Hidden",
+    Callback=function(c) LOOT_CFG.ColHidden=c end })
+TabColors:CreateSection("Exits")
+TabColors:CreateColorPicker({ Name="Exit", Color=LOOT_CFG.ColExit, Flag="Col_Exit",
+    Callback=function(c) LOOT_CFG.ColExit=c end })
+TabColors:CreateSection("Quests")
+TabColors:CreateColorPicker({ Name="Quest", Color=LOOT_CFG.ColQuest, Flag="Col_Quest",
+    Callback=function(c) LOOT_CFG.ColQuest=c end })
+
+-- ═══════════════════════════════════════════════════════════
+-- LOOT RENDER LOOP
+-- ═══════════════════════════════════════════════════════════
+local lastLoot = 0
+local LOOT_INT = 0.45
+
+RunService.RenderStepped:Connect(function()
+    if not D then return end
     refreshLootCam()
-    if LootCFG.Enabled     then SafeCall(drawLootLayer) end
-end)
-
-local lastLoot = 0; local LOOT_INT = 0.45
-RunService.Heartbeat:Connect(function()
-    if not LootCFG.Enabled then return end
+    if not LootCam then return end
     local now = tick()
-    if now - lastLoot >= LOOT_INT then lastLoot=now; safeCallLoot(updateLootCache) end
-end)
-
--- ════════════════════════════════════════════════════════════════════
--- GUI ASSEMBLY
--- ════════════════════════════════════════════════════════════════════
-
--- ── COMBAT TAB ─────────────────────────────────────────────────────
-local CombatTab = AddTab("COMBAT", "")
-local AimSec = CombatTab:AddSection("Safe Aimbot")
-AimSec:AddToggle("aim_enabled",   "Enable Aimbot (Hold RMB)", false, function(s) AimConfig.Enabled = s end)
-AimSec:AddToggle("aim_npc",       "Target NPCs",              true,  function(s) AimConfig.TargetNPCs = s end)
-AimSec:AddSlider( "aim_smooth",   "Smoothness",               1, 99, 85, function(v) AimConfig.Smoothness = (100-v)/100 end)
-AimSec:AddSlider( "aim_fov",      "FOV Radius",               50, 400, 150, function(v) AimConfig.FOV = v end)
-AimSec:AddToggle("aim_wall",      "Wall Check",               true,  function(s) AimConfig.WallCheck = s end)
-AimSec:AddToggle("aim_team",      "Team Check",               true,  function(s) AimConfig.TeamCheck = s end)
-AimSec:AddToggle("aim_vis",       "Visible Only",             true,  function(s) AimConfig.VisibleOnly = s end)
-AimSec:AddDropdown("aim_part",    "Target Part", {"Head","HumanoidRootPart"}, "Head", function(v) AimConfig.TargetPart = v end)
-
-local SilentSec = CombatTab:AddSection("Silent Aim")
-SilentSec:AddToggle("silent_en",  "Enable Silent Aim",        false, function(s)
-    SilentAimCFG.Enabled = s
-    if s then enableSilentAim()
-    else disableSilentAim() end
-end)
-SilentSec:AddToggle("silent_npc", "Target NPCs",              true,  function(s) SilentAimCFG.TargetNPCs = s end)
-SilentSec:AddToggle("silent_wall","Wall Check",               true,  function(s) SilentAimCFG.WallCheck = s end)
-
-local RecoilSec = CombatTab:AddSection("No Recoil")
-RecoilSec:AddToggle("recoil_en", "Enable No Recoil",          false, function(s) NoRecoilCFG.Enabled = s; setupNoRecoil() end)
-
-local TrigSec = CombatTab:AddSection("Triggerbot")
-TrigSec:AddToggle("trig_en",   "Enable Triggerbot",           false, function(s) TriggerCFG.Enabled = s; setupTriggerbot() end)
-TrigSec:AddSlider("trig_del",  "Delay (s×100)",               1, 50, 8, function(v) TriggerCFG.Delay = v/100 end)
-TrigSec:AddSlider("trig_fov",  "FOV",                         10, 200, 60, function(v) TriggerCFG.FOV = v end)
-
-local MoveSec = CombatTab:AddSection("Movement (UAC-safe)")
-MoveSec:AddToggle("speed_en",  "Speed Boost",                 false, function(s) MoveCFG.SpeedEnabled = s; setupMove() end)
-MoveSec:AddSlider("speed_val", "Speed (max 26 = safe)",       10, 26, 22, function(v) MoveCFG.Speed = v; setupMove() end)
-MoveSec:AddToggle("bhop_en",   "Bhop / Jump Boost",           false, function(s) MoveCFG.BhopEnabled = s; setupMove() end)
-MoveSec:AddSlider("bhop_val",  "Jump Height (max 65 = safe)", 20, 65, 50, function(v) MoveCFG.JumpHeight = v; setupMove() end)
-
-local AntiSec = CombatTab:AddSection("Anti-Kick")
-AntiSec:AddToggle("akick_en",  "Enable Anti-Kick",            false, function(s) AntiKickCFG.Enabled = s; setupAntiKick() end)
-
--- ── VISUALS TAB ────────────────────────────────────────────────────
-local VisualTab = AddTab("VISUALS", "")
-
-local LightSec = VisualTab:AddSection("Lighting & Weather")
-LightSec:AddToggle("light_fb",   "Fullbright",   false, function(s) LightState.fullbright=s; if not s then Lighting.GlobalShadows=LightState.savedShadows end end)
-LightSec:AddSlider("light_time", "Clock Time",   0, 24, 14, function(v) LightState.targetClock=v; LightState.weatherOverride=true; Lighting.ClockTime=v end)
-LightSec:AddSlider("light_brt",  "Brightness",   0, 5,   1, function(v) LightState.targetBrightness=v; LightState.weatherOverride=true; Lighting.Brightness=v end)
-LightSec:AddSlider("light_fog",  "Fog End",      0, 100000, 1000, function(v) LightState.targetFogEnd=v; LightState.weatherOverride=true; Lighting.FogEnd=v end)
-LightSec:AddButton("Freeze Weather at Current", function()
-    LightState.targetClock=Lighting.ClockTime; LightState.targetBrightness=Lighting.Brightness
-    LightState.targetFogEnd=Lighting.FogEnd; LightState.targetAmbient=Lighting.Ambient
-    LightState.targetOutdoor=Lighting.OutdoorAmbient; LightState.weatherOverride=true
-    Notify("Weather Frozen","Server lighting locked.",3)
-end)
-LightSec:AddButton("Restore Weather (Server)", function()
-    LightState.weatherOverride=false; LightState.fullbright=false; Lighting.GlobalShadows=LightState.savedShadows
-    Notify("Weather Reset","Server has control.",3)
-end)
-LightSec:AddButton("Preset — Dawn  (06:00)", function() LightState.targetClock=6;  LightState.weatherOverride=true; Lighting.ClockTime=6  end)
-LightSec:AddButton("Preset — Noon  (14:00)", function() LightState.targetClock=14; LightState.weatherOverride=true; Lighting.ClockTime=14 end)
-LightSec:AddButton("Preset — Night (00:00)", function() LightState.targetClock=0;  LightState.weatherOverride=true; Lighting.ClockTime=0  end)
-
-local CrossSec = VisualTab:AddSection("Crosshair")
-CrossSec:AddToggle(  "cross_en",      "Enable Crosshair",   true,  function(s) CrossState.enabled=s; applyCrosshair() end)
-CrossSec:AddDropdown("cross_style",   "Style", {"Dot","Cross","CrossDot","T"}, "Dot", function(v) CrossState.style=v; applyCrosshair() end)
-CrossSec:AddSlider(  "cross_thick",   "Thickness",    1, 8,  2, function(v) CrossState.thick=v; applyCrosshair() end)
-CrossSec:AddSlider(  "cross_len",     "Length",       2, 30, 8, function(v) CrossState.len=v; applyCrosshair() end)
-CrossSec:AddSlider(  "cross_gap",     "Gap",          0, 20, 4, function(v) CrossState.gap=v; applyCrosshair() end)
-CrossSec:AddSlider(  "cross_opac",    "Opacity (%)", 10,100,100,"%",function(v) CrossState.opacity=v/100; applyCrosshair() end)
-CrossSec:AddToggle(  "cross_outline", "Outline",      true,  function(s) CrossState.outline=s; applyCrosshair() end)
-CrossSec:AddColorPicker("cross_col",  "Color", Color3.fromRGB(0,255,0), function(c) CrossState.color=c; applyCrosshair() end)
-CrossSec:AddButton("Preset — Dot",           function() CrossState.style="Dot";      CrossState.thick=3; CrossState.gap=0;  CrossState.len=8;  CrossState.opacity=1; applyCrosshair() end)
-CrossSec:AddButton("Preset — Tactical Cross",function() CrossState.style="CrossDot"; CrossState.thick=1; CrossState.gap=3;  CrossState.len=10; CrossState.opacity=1; applyCrosshair() end)
-CrossSec:AddButton("Preset — T-Shape",       function() CrossState.style="T";        CrossState.thick=2; CrossState.gap=2;  CrossState.len=8;  CrossState.opacity=1; applyCrosshair() end)
-
--- ── ESP TAB ────────────────────────────────────────────────────────
-local ESPTab = AddTab("ESP", "")
-local ESPSec = ESPTab:AddSection("Player / NPC ESP")
-ESPSec:AddToggle("esp_en",     "Enable ESP",         false, function(s) ESP_Config.Enabled=s; if s then SafeCall(refreshESPTargets) else clearAllESP() end end)
-ESPSec:AddToggle("esp_pl",     "Show Players",       true,  function(s) ESP_Config.ShowPlayers=s; if ESP_Config.Enabled then SafeCall(refreshESPTargets) end end)
-ESPSec:AddToggle("esp_npc",    "Show Hostile NPCs",  true,  function(s) ESP_Config.ShowNPCs=s;    if ESP_Config.Enabled then SafeCall(refreshESPTargets) end end)
-ESPSec:AddToggle("esp_box",    "Draw Box",           true,  function(s) ESP_Config.ShowBox=s      end)
-ESPSec:AddToggle("esp_line",   "Draw Line",          true,  function(s) ESP_Config.ShowLine=s     end)
-ESPSec:AddToggle("esp_name",   "Draw Name",          true,  function(s) ESP_Config.ShowName=s     end)
-ESPSec:AddToggle("esp_dist",   "Draw Distance",      true,  function(s) ESP_Config.ShowDistance=s end)
-ESPSec:AddToggle("esp_hp",     "Draw Health",        true,  function(s) ESP_Config.ShowHealth=s   end)
-ESPSec:AddToggle("esp_head",   "Draw Head Dot",      true,  function(s) ESP_Config.ShowHeadDot=s  end)
-ESPSec:AddToggle("esp_fov",    "Show FOV Circle",    true,  function(s) ESP_Config.ShowFOVCircle=s; if fovCircle then fovCircle.Visible=s and ESP_Config.Enabled end end)
-ESPSec:AddToggle("esp_snap",   "Show Snap Line",     false, function(s) ESP_Config.ShowSnapLine=s end)
-ESPSec:AddToggle("esp_namebg", "Name Background",    true,  function(s) ESP_Config.NameBackground=s end)
-ESPSec:AddToggle("esp_dbox",   "Dynamic Box Size",   true,  function(s) ESP_Config.BoxScaling=s   end)
-ESPSec:AddToggle("esp_skel",   "Skeleton ESP",       false, function(s) ESP_Config.ShowSkeleton=s  end)  -- V6
-ESPSec:AddToggle("esp_weap",   "Weapon ESP",         false, function(s) ESP_Config.ShowWeapon=s    end)  -- V6
-ESPSec:AddToggle("esp_chams",  "Chams (SelectionBox)", false, function(s)                           -- V6
-    ESP_Config.ShowChams=s; ChamsCFG.Enabled=s
-    if s then SafeCall(refreshChams) else clearAllChams() end
-end)
-ESPSec:AddSlider("esp_maxd",   "Max Distance",    100, 10000, 5000, "studs", function(v) ESP_Config.MaxDistance=v end)
-ESPSec:AddSlider("esp_fovr",   "FOV Radius",       30,  400,  150, "px",    function(v) AimConfig.FOV=v; if fovCircle then fovCircle.Radius=v end end)
-ESPSec:AddSlider("esp_warn",   "Warn Distance",    10,  300,   50, "studs", function(v) ESP_Config.WarnDistance=v end)
-ESPSec:AddSlider("esp_bgtrans","Name BG Opacity",   0,  100,   50, "%",    function(v) ESP_Config.NameBgTransparency=(100-v)/100 end)
-
-local ESPColSec = ESPTab:AddSection("Colors")
-ESPColSec:AddColorPicker("esp_col_p",  "Player Color",   Color3.fromRGB(0,255,127),  function(c) ESP_Config.PlayerColor=c end)
-ESPColSec:AddColorPicker("esp_col_n",  "NPC Color",      Color3.fromRGB(255,165,0),  function(c) ESP_Config.NPCColor=c   end)
-ESPColSec:AddColorPicker("esp_col_w",  "Warn Color",     Color3.fromRGB(255,0,0),    function(c) ESP_Config.WarnColor=c  end)
-ESPColSec:AddColorPicker("chams_col_p","Chams Player",   Color3.fromRGB(0,200,255),  function(c) ChamsCFG.PlayerColor=c; if ChamsCFG.Enabled then SafeCall(refreshChams) end end)  -- V6
-ESPColSec:AddColorPicker("chams_col_n","Chams NPC",      Color3.fromRGB(255,100,0),  function(c) ChamsCFG.NPCColor=c; if ChamsCFG.Enabled then SafeCall(refreshChams) end end)
-ESPColSec:AddToggle("esp_rgb_p",       "Player RGB",     false, function(s) ESP_Config.PlayerRGB=s   end)
-ESPColSec:AddSlider("esp_rgb_sp",      "Player RGB Speed", 1,50,10, function(v) ESP_Config.PlayerRGBSpeed=v/10 end)
-ESPColSec:AddToggle("esp_rgb_n",       "NPC RGB",        false, function(s) ESP_Config.NPCRGB=s       end)
-ESPColSec:AddSlider("esp_rgb_sn",      "NPC RGB Speed",  1,50,10,  function(v) ESP_Config.NPCRGBSpeed=v/10  end)
-
--- ── LOOT TAB ───────────────────────────────────────────────────────
-local LootTab = AddTab("LOOT", "")
-local LootSec = LootTab:AddSection("Loot ESP")
-LootSec:AddToggle("loot_en",     "Enable Loot ESP",  false, function(s)
-    LootCFG.Enabled=s
-    if not s then for obj in pairs(LootDraw) do killDraw(obj) end; LootCache={} end
-end)
-LootSec:AddSlider("loot_dist",   "Max Distance",  50, 1000, 300, "m", function(v) LootCFG.MaxDist=v end)
-LootSec:AddSlider("loot_maxvis", "Max Visible",    5,  200,  60,      function(v) LootCFG.MaxLootVisible=v end)
-LootSec:AddSlider("loot_minv",   "Min Item Price", 0, 10000,  0,      function(v) LootCFG.MinValue=v end)
-local LootFilterSec = LootTab:AddSection("Filters")
-LootFilterSec:AddToggle("loot_cont",  "Containers",        true,  function(s) LootCFG.ShowContainers=s end)
-LootFilterSec:AddToggle("loot_corp",  "Corpses",           true,  function(s) LootCFG.ShowCorpses=s    end)
-LootFilterSec:AddToggle("loot_drop",  "Drops",             true,  function(s) LootCFG.ShowDrops=s      end)
-LootFilterSec:AddToggle("loot_exit",  "Exits",             true,  function(s) LootCFG.ShowExits=s      end)
-LootFilterSec:AddToggle("loot_quest", "Quests",            true,  function(s) LootCFG.ShowQuests=s     end)
-LootFilterSec:AddToggle("loot_mil",   "Military (Yellow)", true,  function(s) LootCFG.ShowMilitary=s   end)
-LootFilterSec:AddToggle("loot_med",   "Medical (Green)",   true,  function(s) LootCFG.ShowMedical=s    end)
-LootFilterSec:AddToggle("loot_hid",   "Hidden (Red)",      true,  function(s) LootCFG.ShowHidden=s     end)
-LootFilterSec:AddToggle("loot_rem",   "Remove When Opened",true,  function(s) LootCFG.RemoveWhenOpened=s end)
-LootFilterSec:AddToggle("loot_lines", "Draw Lines (Drops)",false, function(s) LootCFG.ShowLootLines=s  end)
-local LootVisualSec = LootTab:AddSection("Visuals")
-LootVisualSec:AddSlider("loot_rad",  "Dot Radius",    2, 16, 5,  function(v) LootCFG.LootDotRadius=v  end)
-LootVisualSec:AddSlider("loot_tnear","Text Near Size",7, 22, 13, function(v) LootCFG.LootTextNear=v   end)
-LootVisualSec:AddSlider("loot_tfar", "Text Far Size", 5, 18, 9,  function(v) LootCFG.LootTextFar=v    end)
-LootVisualSec:AddSlider("loot_tmax", "Text Max Dist", 20,1000,300,"m", function(v) LootCFG.TextMaxDist=v end)
-LootVisualSec:AddSlider("loot_fade", "Fade Start %",  0, 90, 70, function(v) LootCFG.LootFadeStart=v/100 end)
-LootVisualSec:AddToggle("loot_arr",  "Show Arrows",   true, function(s) LootCFG.ShowArrows=s end)
-LootVisualSec:AddToggle("loot_arri", "Arrows: Important Only", true, function(s) LootCFG.ArrowOnlyImportant=s end)
-local LootColSec = LootTab:AddSection("Colors")
-LootColSec:AddColorPicker("loot_col_m", "Military", Color3.fromRGB(255,215,0),  function(c) LootCFG.ColMilitary=c end)
-LootColSec:AddColorPicker("loot_col_md","Medical",  Color3.fromRGB(50,255,80),  function(c) LootCFG.ColMedical=c  end)
-LootColSec:AddColorPicker("loot_col_h", "Hidden",   Color3.fromRGB(255,45,45),  function(c) LootCFG.ColHidden=c   end)
-LootColSec:AddColorPicker("loot_col_e", "Exit",     Color3.fromRGB(50,255,80),  function(c) LootCFG.ColExit=c     end)
-LootColSec:AddColorPicker("loot_col_q", "Quest",    Color3.fromRGB(190,100,255),function(c) LootCFG.ColQuest=c    end)
-
--- ── MISC TAB (V6 new) ──────────────────────────────────────────────
-local MiscTab = AddTab("MISC", "")
-local SpecSec = MiscTab:AddSection("Spectate / Follow")
-SpecSec:AddToggle("spec_en", "Enable Spectate", false, function(s)
-    SpectateCFG.Enabled = s; setupSpectate()
-end)
-SpecSec:AddButton("Next Target (cycle players)", function()
-    local players = {}
-    for _, p in ipairs(Players:GetPlayers()) do if p ~= player then players[#players+1] = p end end
-    if #players == 0 then Notify("Spectate","No other players.",2); return end
-    local idx = 1
-    if SpectateCFG.Target then
-        for i, p in ipairs(players) do if p == SpectateCFG.Target then idx = i % #players + 1; break end end
+    if now - lastLoot >= LOOT_INT then
+        lastLoot = now
+        lootSafeCall(updateLootCache)
     end
-    SpectateCFG.Target = players[idx]
-    Notify("Spectate", "Following: " .. SpectateCFG.Target.Name, 2)
-    if SpectateCFG.Enabled then setupSpectate() end
+    lootSafeCall(drawLootLayer)
 end)
 
-local SkinSec = MiscTab:AddSection("Skin Changer")
-SkinSec:AddButton("Apply Random Skin (Surface)", function()
-    local char = player.Character; if not char then return end
-    local colors = {
-        Color3.fromRGB(220,180,80), Color3.fromRGB(80,120,220),
-        Color3.fromRGB(220,80,80),  Color3.fromRGB(80,220,120),
-    }
-    local col = colors[math.random(1,#colors)]
-    for _, part in ipairs(char:GetDescendants()) do
-        if part:IsA("BasePart") and part.Name ~= "HumanoidRootPart" then
-            part.Color = col
-        end
-    end
-    Notify("Skin","Applied random skin color.",2)
-end)
-SkinSec:AddButton("Reset Skin", function()
-    local char = player.Character; if not char then return end
-    for _, part in ipairs(char:GetDescendants()) do
-        if part:IsA("BasePart") then
-            pcall(function() part.Color = Color3.fromRGB(163,162,165) end)
-        end
-    end
-    Notify("Skin","Reset to default.",2)
-end)
-
--- ── SETTINGS TAB ───────────────────────────────────────────────────
-local SettingsTab = AddTab("SETTINGS", "")
-local UISec = SettingsTab:AddSection("Interface")
-UISec:AddDropdown("theme", "Theme", {"LiquidGlass","CyberNeon","BentoDark"}, "LiquidGlass", function(v)
-    if Themes[v] then
-        Theme = Themes[v]
-        Main.BackgroundColor3 = Theme.Bg; Main.BackgroundTransparency = Theme.BgTrans
-        MainStroke.Color = Theme.Stroke
-        TopBar.BackgroundColor3 = Theme.Surface; TopBar.BackgroundTransparency = Theme.SurfTrans
-        Sidebar.BackgroundColor3 = Theme.Surface
-        AccentLine.BackgroundColor3 = Theme.Accent
-        Title.TextColor3 = Theme.Text
-        Orb1.ImageColor3 = Theme.Accent; Orb2.ImageColor3 = Theme.AccentSec
-        Notify("Theme", v .. " applied.", 2)
-    end
-end)
-local KeySec = SettingsTab:AddSection("Keybinds")
-KeySec:AddButton("Toggle GUI  —  K",  function() setVisibility(Hidden, true) end)
-KeySec:AddButton("Save Config Now",   function() _lastSave = 0; SaveConfig(); Notify("Config","Saved to disk.",2) end)
-KeySec:AddButton("Reset Config",      function()
-    if writefile then pcall(function() writefile(ConfigFile, "{}") end); Config={}
-    Notify("Config","Reset. Restart to apply defaults.",3)
-    else Notify("Config","writefile not available.",3) end
-end)
-
--- ════════════════════════════════════════════════════════════════════
--- START
--- ════════════════════════════════════════════════════════════════════
-setVisibility(true)
-task.wait(0.5)
-Notify("AlenaSakaji V6", "Combat · ESP · Loot · Chams · Silent Aim · Triggerbot — ready.", 5)
-
---[[
-WHAT V6 ADDS OVER V5:
-  · NPC Aimbot toggle — target hostile NPCs as well as players
-  · Hold-RMB aimbot activation (UAC safer than always-on)
-  · Silent Aim — hookmetamethod redirect on FireServer/InvokeServer (requires executor with hookmetamethod)
-  · No Recoil — attribute-zero loop on character tools
-  · Triggerbot — VirtualUser auto-click when target in FOV
-  · Speed Boost + Bhop — UAC-safe clamps (max 26 speed, max 65 jump)
-  · Anti-Kick — hookmetamethod Kick block
-  · Spectate / Follow — cycle-player camera follow
-  · Skin Changer — random/reset surface color
-  · Chams — SelectionBox per character (UAC-safe, no memory write)
-  · Skeleton ESP — Drawing Lines on 14 humanoid bone pairs
-  · Weapon ESP — shows held Tool name below distance
-  · Save-config rate-limit — no more repeated disk writes
-  · NPC scan — folder-first (AI/NPCs/Enemies), Workspace fallback
-  · GUI expanded to 7 tabs (COMBAT · VISUALS · ESP · LOOT · MISC · SETTINGS)
-  · Window size 760×480 to fit extra tabs
-  · Config file renamed AlenaSakajiV6_Config.json (no conflict with V5)
-]]
+-- ═══════════════════════════════════════════════════════════
+-- NOTIFY
+-- ═══════════════════════════════════════════════════════════
+Rayfield:Notify({
+    Title   = "Unified Bench Build",
+    Content = "Time · Weather · Crosshair · ESP · Loot — loaded.",
+    Duration = 4.5,
+})
