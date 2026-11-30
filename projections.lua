@@ -1,18 +1,17 @@
--- Project Delta — Unified Mobile v15
--- olliE bench / Delta Executor / Android  
+-- Project Delta — Unified Mobile v16
+-- olliE bench / Delta Executor / Android
 -- UAC-safe: no speed, no jump, no teleport
 --
--- v15 fixes vs v14:
---   [BUG] Loot ESP stays after open: replaced fragile attribute-only detection with
---         five-path open detection (attribute, BoolValue child, ProximityPrompt removal,
---         PrimaryPart nil, render-loop prompt-count poll)
---   [BUG] "?" prefix on loot labels: removed emoji icons entirely, replaced with
---         ASCII tier tags [R]/[M]/[Med]/[C] colored by priority — no Unicode dependency
---   [FIX] Self-ESP note: local player correctly excluded; crouching repositions HRP
---         into another player's bbox screen column — cosmetic, not a code bug
---   [IMPROVE] Loot label: backdrop width recalculated per frame using actual text length
---   [IMPROVE] Container open: fires instantly on ProximityPrompt:Triggered (client-side)
---             and also on DescendantRemoving when the prompt is destroyed server-side
+-- v16 fixes vs v15:
+--   [BUG] Loot ESP drifts on sharp camera turns: moved loot render into RenderStepped
+--         (was 4 Hz accumulator), WorldToViewportPoint now called each frame — no drift
+--   [BUG] Container open not instant on hold-open prompt: added PromptButtonHoldBegan
+--         hook; added ClickDetector.MouseClick for legacy containers (скрытие.md logic)
+--   [IMPROVE] Loot label: single compact line "Name · Xm", tier dot-separator, size 13,
+--             semi-transparent pill backdrop; cleaner than two-row format
+--   [IMPROVE] Player label: "DisplayName" size 14 bold, dist row "[AK-47] · Xm" format
+--   [IMPROVE] Bot label: "Name · TAG · Xm · Nhp" single info row, tier-colored
+--   [IMPROVE] CanSpawnLoot=false attribute hook added (from скрытие.md)
 
 if not game:IsLoaded() then repeat task.wait() until game:IsLoaded() end
 
@@ -25,11 +24,11 @@ local LP         = Players.LocalPlayer
 local Camera     = Workspace.CurrentCamera
 
 -- ── single-instance guard ────────────────────────────────────────────────
-if getgenv().PD_V15_LOADED then
-    pcall(function() getgenv().PD_V15_DESTROY() end)
+if getgenv().PD_V16_LOADED then
+    pcall(function() getgenv().PD_V16_DESTROY() end)
     task.wait(0.3)
 end
-getgenv().PD_V15_LOADED = true
+getgenv().PD_V16_LOADED = true
 
 local CONN, DRAWN, GUI_OBJ = {}, {}, {}
 
@@ -52,12 +51,12 @@ local function clearAll()
     for _, c in ipairs(CONN)    do pcall(function() c:Disconnect() end) end
     for _, g in ipairs(GUI_OBJ) do pcall(function() g:Destroy()   end) end
     DRAWN, CONN, GUI_OBJ = {}, {}, {}
-    if _G.PD_Rayfield and _G.PD_Rayfield.Destroy then
-        pcall(function() _G.PD_Rayfield:Destroy() end)
+    if _G.PD_Rayfield16 and _G.PD_Rayfield16.Destroy then
+        pcall(function() _G.PD_Rayfield16:Destroy() end)
     end
 end
-getgenv().PD_V15_DESTROY = function()
-    clearAll(); getgenv().PD_V15_LOADED = false
+getgenv().PD_V16_DESTROY = function()
+    clearAll(); getgenv().PD_V16_LOADED = false
 end
 
 -- ═══════════════════════════════════════════════════════════════════════════
@@ -495,20 +494,22 @@ end))
 local L_ESP = {}
 local ContainerRoot = Workspace:FindFirstChild("Containers") or Workspace
 
--- Priority table — no icons, ASCII tier prefix drawn with color
+-- Priority table: tier 5 = rare/boss loot, 0 = common
 local LOOT_PRIO = {
     ["Safe"]=5,       ["KGB Cache"]=5,  ["Airdrop"]=5,
     ["Military Crate"]=4, ["Military Box"]=4, ["Supply Drop"]=4, ["Weapon Cache"]=4,
     ["Medbag"]=3,     ["Cash Register"]=3,
     ["Ammo Box"]=2,   ["Backpack"]=2,
 }
-local TIER_TAG = {[5]="[RARE] ",[4]="[MIL] ",[3]="[MED] ",[2]="[COM] ",[0]=""}
+-- Dot-separated suffix appended after name: "Safe · RARE · 47m"
+-- tier 0 = no badge, just "Name · 47m"
+local TIER_BADGE = {[5]=" · RARE",[4]=" · MIL",[3]=" · MED",[2]=" · COM",[0]=""}
 local function lootColor(p)
-    if p>=5 then return Color3.fromRGB(255,36,0)   end
-    if p>=4 then return Color3.fromRGB(255,150,0)  end
-    if p>=3 then return Color3.fromRGB(255,220,0)  end
-    if p>=2 then return Color3.fromRGB(100,220,255) end
-    return               Color3.fromRGB(200,200,200)
+    if p>=5 then return Color3.fromRGB(255,55,55)   end   -- red-hot  (rare/boss)
+    if p>=4 then return Color3.fromRGB(255,165,0)   end   -- orange   (military)
+    if p>=3 then return Color3.fromRGB(240,210,0)   end   -- yellow   (medical)
+    if p>=2 then return Color3.fromRGB(80,210,255)  end   -- cyan     (common)
+    return               Color3.fromRGB(185,185,185)       -- grey     (unknown)
 end
 local function lootPrio(dn)
     for k,v in pairs(LOOT_PRIO) do
@@ -561,7 +562,7 @@ local function addL(c)
     if L_ESP[c] or not c:IsA("Model") then return end
     local e = mkL(); L_ESP[c] = e
 
-    -- Path 1: attribute change signals
+    -- Path 1: attribute change signals (IsOpened, Opened, etc.)
     for _, attr in ipairs(OPEN_ATTRS) do
         pcall(function()
             local cn = c:GetAttributeChangedSignal(attr):Connect(function()
@@ -571,6 +572,13 @@ local function addL(c)
             table.insert(e.conns, cn)
         end)
     end
+    -- Path 1b: CanSpawnLoot = false means container is exhausted (скрытие.md)
+    pcall(function()
+        table.insert(e.conns, c:GetAttributeChangedSignal("CanSpawnLoot"):Connect(function()
+            local ok, v = pcall(function() return c:GetAttribute("CanSpawnLoot") end)
+            if ok and v == false then e.opened=true end
+        end))
+    end)
 
     -- Path 2: BoolValue / StringValue children named open-variant
     local function watchValueChild(v)
@@ -589,12 +597,24 @@ local function addL(c)
         if v then watchValueChild(v) end
     end
 
-    -- Path 3: ProximityPrompt Triggered (client fires before server removes it)
+    -- Path 3: ProximityPrompt — Triggered fires on release, HoldBegan fires immediately
+    --         on hold-open containers (скрытие.md: PromptButtonHoldBegan is the instant hook)
     local function hookPrompt(pr)
         table.insert(e.conns, pr.Triggered:Connect(function() e.opened=true end))
+        -- hold-to-open containers: fire the moment the player starts the hold
+        pcall(function()
+            table.insert(e.conns, pr.PromptButtonHoldBegan:Connect(function()
+                e.opened=true
+            end))
+        end)
+    end
+    -- Also hook ClickDetectors (legacy container type in Project Delta)
+    local function hookClickDet(cd)
+        table.insert(e.conns, cd.MouseClick:Connect(function() e.opened=true end))
     end
     for _, d in ipairs(c:GetDescendants()) do
         if d:IsA("ProximityPrompt") then hookPrompt(d) end
+        if d:IsA("ClickDetector")   then hookClickDet(d) end
     end
 
     -- Path 4: DescendantRemoving — when the prompt is destroyed server-side
@@ -607,9 +627,10 @@ local function addL(c)
         end
     end))
 
-    -- Path 5: DescendantAdded — new prompt or value = also watch it
+    -- Path 5: DescendantAdded — new prompt, click detector, or value = also watch it
     table.insert(e.conns, c.DescendantAdded:Connect(function(d)
         if d:IsA("ProximityPrompt") then hookPrompt(d) end
+        if d:IsA("ClickDetector")   then hookClickDet(d) end
         for _, nm in ipairs(OPEN_ATTRS) do
             if d.Name == nm then watchValueChild(d) end
         end
@@ -648,7 +669,7 @@ end))
 -- AIM BUTTON (draggable touch)
 -- ═══════════════════════════════════════════════════════════════════════════
 local Gui = Instance.new("ScreenGui")
-Gui.Name="PD_V15"; Gui.ResetOnSpawn=false; Gui.IgnoreGuiInset=true
+Gui.Name="PD_V16"; Gui.ResetOnSpawn=false; Gui.IgnoreGuiInset=true
 pcall(function() Gui.Parent=CoreGui end)
 table.insert(GUI_OBJ, Gui)
 
@@ -706,7 +727,6 @@ fovCircle.Color=Color3.fromRGB(0,200,255); fovCircle.NumSides=48; fovCircle.Thic
 -- ═══════════════════════════════════════════════════════════════════════════
 -- RENDER LOOP
 -- ═══════════════════════════════════════════════════════════════════════════
-local lootAccum  = 0
 local MINE_PHASE = 0
 
 local function hideAll()
@@ -781,21 +801,27 @@ table.insert(CONN, RunService.RenderStepped:Connect(function(dt)
 
             o.name.Visible = CFG.P_Name
             if CFG.P_Name then
+                -- DisplayName only, no extra tag — clean and readable
                 o.name.Text     = p.DisplayName
                 o.name.Color    = CFG.P_NameColor
                 o.name.Size     = 14
-                o.name.Position = Vector2.new(bp.X+bs.X*0.5, bp.Y-22)
+                o.name.Position = Vector2.new(bp.X+bs.X*0.5, bp.Y-23)
             end
 
             o.dist.Visible = CFG.P_Dist
             if CFG.P_Dist then
+                -- Format: "[AK-47] · 47m"  or just "47m" when no tool
                 local wep  = char:FindFirstChildOfClass("Tool")
-                local dtxt = math.floor(d).."m"
-                if CFG.P_Weapon and wep then dtxt=dtxt.." | "..wep.Name end
+                local dtxt
+                if CFG.P_Weapon and wep then
+                    dtxt = "[" .. wep.Name .. "] · " .. math.floor(d) .. "m"
+                else
+                    dtxt = math.floor(d) .. "m"
+                end
                 o.dist.Text     = dtxt
                 o.dist.Color    = CFG.P_DistColor
                 o.dist.Size     = 11
-                o.dist.Position = Vector2.new(bp.X+bs.X*0.5, bp.Y-9)
+                o.dist.Position = Vector2.new(bp.X+bs.X*0.5, bp.Y-10)
             end
 
             o.tracer.Visible = CFG.P_Tracer
@@ -865,20 +891,24 @@ table.insert(CONN, RunService.RenderStepped:Connect(function(dt)
 
             o.name.Visible = CFG.B_Name
             if CFG.B_Name then
-                local sfx = data.tier==4 and " [BOSS]" or data.tier==3 and " [!]"
-                         or data.tier==2 and " [+]" or ""
-                o.name.Text     = m.Name..sfx
+                -- Tier tag appended with dot separator for readability
+                local tierTag = data.tier==4 and " · BOSS"
+                             or data.tier==3 and " · ELITE"
+                             or data.tier==2 and " · ARMED"
+                             or ""
+                o.name.Text     = m.Name .. tierTag
                 o.name.Color    = col
                 o.name.Size     = 13
-                o.name.Position = Vector2.new(bp.X+bs.X*0.5, bp.Y-21)
+                o.name.Position = Vector2.new(bp.X+bs.X*0.5, bp.Y-22)
             end
 
             o.info.Visible = CFG.B_Dist
             if CFG.B_Dist then
-                o.info.Text     = math.floor(d).."m  "..math.floor(hum.Health).."hp"
-                o.info.Color    = Color3.fromRGB(160,160,160)
+                -- Format: "47m · 310hp"
+                o.info.Text     = math.floor(d) .. "m · " .. math.floor(hum.Health) .. "hp"
+                o.info.Color    = Color3.fromRGB(165,165,165)
                 o.info.Size     = 10
-                o.info.Position = Vector2.new(bp.X+bs.X*0.5, bp.Y-8)
+                o.info.Position = Vector2.new(bp.X+bs.X*0.5, bp.Y-9)
             end
 
             o.tracer.Visible = CFG.B_Tracer
@@ -929,69 +959,66 @@ table.insert(CONN, RunService.RenderStepped:Connect(function(dt)
         for _, e in pairs(M_ESP) do hideAllM(e) end
     end
 
-    -- ══ LOOT (4x per second) — render-loop prompt poll as final fallback ═
-    lootAccum = lootAccum + dt
-    if lootAccum >= 0.25 then
-        lootAccum = lootAccum - 0.25
-        for c, e in pairs(L_ESP) do
-            local drawn = false
-            repeat
-                if not c.Parent or not CFG.LootESP then break end
+    -- ══ LOOT (every frame — no accumulator; WorldToViewportPoint called fresh each
+    --          RenderStepped so the label never drifts on sharp camera turns)
+    for c, e in pairs(L_ESP) do
+        local drawn = false
+        repeat
+            if not c.Parent or not CFG.LootESP then break end
 
-                -- render-loop open check: if no prompt remains, mark opened
-                if not e.opened then
-                    -- only do the prompt scan if the container is close enough to matter
-                    local pp0 = c.PrimaryPart or c:FindFirstChildOfClass("BasePart")
-                    if pp0 then
-                        local ld0 = (pp0.Position - rp.Position).Magnitude
-                        if ld0 <= CFG.L_RenderDist then
-                            if isOpenedByValue(c) then
-                                e.opened = true
-                            end
-                        end
+            -- render-loop fallback open check (attribute poll)
+            if not e.opened then
+                local pp0 = c.PrimaryPart or c:FindFirstChildOfClass("BasePart")
+                if pp0 then
+                    local ld0 = (pp0.Position - rp.Position).Magnitude
+                    if ld0 <= CFG.L_RenderDist and isOpenedByValue(c) then
+                        e.opened = true
                     end
                 end
+            end
 
-                if e.opened then break end
+            if e.opened then break end
 
-                local pp = c.PrimaryPart or c:FindFirstChildOfClass("BasePart")
-                if not pp then break end
-                local ld = (pp.Position - rp.Position).Magnitude
-                if ld > CFG.L_RenderDist then break end
-                local sp, onScr = w2s(pp.Position); if not onScr then break end
+            local pp = c.PrimaryPart or c:FindFirstChildOfClass("BasePart")
+            if not pp then break end
+            local ld = (pp.Position - rp.Position).Magnitude
+            if ld > CFG.L_RenderDist then break end
 
-                local dn   = c:GetAttribute("DisplayName") or c.Name
-                local prio = lootPrio(dn)
-                local col  = lootColor(prio)
-                local tag  = TIER_TAG[prio] or ""
+            -- Fresh WorldToViewportPoint this frame — eliminates the drift
+            local sp, onScr = w2s(pp.Position); if not onScr then break end
 
-                -- label text: "Safe  47m" with tier tag
-                local nameTxt = dn
-                local infoTxt = tag..math.floor(ld).."m"
+            local dn    = c:GetAttribute("DisplayName") or c.Name
+            local prio  = lootPrio(dn)
+            local col   = lootColor(prio)
+            local badge = TIER_BADGE[prio] or ""
 
-                -- backdrop sized to wider of name vs info
-                local nW = #nameTxt * 7
-                local iW = #infoTxt * 7
-                local txtW  = math.max(nW, iW)
-                local padX,padY = 8, 3
+            -- Single compact line: "Safe · RARE · 47m"  or  "Backpack · COM · 47m"
+            -- No two-row split — cleaner at-a-glance read (DeltaZ/Void style)
+            local labelTxt = dn .. badge .. " · " .. math.floor(ld) .. "m"
 
-                e.backdrop.Visible=true
-                e.backdrop.Position=Vector2.new(sp.X-txtW/2-padX, sp.Y-padY-2)
-                e.backdrop.Size=Vector2.new(txtW+padX*2, 34)
-                e.backdrop.Color=Color3.new(0,0,0); e.backdrop.Transparency=0.45
+            local charW  = 6.8  -- approximate px per char at size 13
+            local txtW   = #labelTxt * charW
+            local padX, padY = 7, 3
 
-                e.lblName.Visible=true; e.lblName.Text=nameTxt
-                e.lblName.Color=col; e.lblName.Position=Vector2.new(sp.X, sp.Y+2)
-                e.lblName.Size=12
+            e.backdrop.Visible     = true
+            e.backdrop.Position    = Vector2.new(sp.X - txtW/2 - padX, sp.Y - padY - 1)
+            e.backdrop.Size        = Vector2.new(txtW + padX*2, 20)
+            e.backdrop.Color       = Color3.new(0,0,0)
+            e.backdrop.Transparency= 0.52
 
-                e.lblInfo.Visible=true; e.lblInfo.Text=infoTxt
-                e.lblInfo.Color=col; e.lblInfo.Position=Vector2.new(sp.X, sp.Y+16)
-                e.lblInfo.Size=10
+            e.lblName.Visible   = true
+            e.lblName.Text      = labelTxt
+            e.lblName.Color     = col
+            e.lblName.Size      = 13
+            e.lblName.Position  = Vector2.new(sp.X, sp.Y + 1)
+            e.lblName.Center    = true
 
-                drawn=true
-            until true
-            if not drawn then hideAllL(e) end
-        end
+            -- lblInfo hidden — single-row layout
+            e.lblInfo.Visible = false
+
+            drawn = true
+        until true
+        if not drawn then hideAllL(e) end
     end
 
     -- ══ AIM ══════════════════════════════════════════════════════════════
@@ -1056,7 +1083,7 @@ end)
 if not ok or not Rayfield then
     warn("[PD v15] Rayfield unavailable"); Rayfield=nil
 end
-_G.PD_Rayfield = Rayfield
+_G.PD_Rayfield16 = Rayfield
 
 if Rayfield then
     local function hookRayfieldGui(g)
@@ -1064,6 +1091,8 @@ if Rayfield then
             if not g.Enabled then hideAll() end
         end))
     end
+    -- keep old ref name alive for scripts that check it
+    _G.PD_Rayfield = _G.PD_Rayfield16
     local function scanRF(parent)
         for _,v in ipairs(parent:GetChildren()) do
             if v.Name:lower():find("rayfield",1,true) then hookRayfieldGui(v); return true end
@@ -1083,9 +1112,9 @@ if Rayfield then
     end
 
     local W=Rayfield:CreateWindow({
-        Name="Project Delta v15", LoadingTitle="olliE's bench",
-        LoadingSubtitle="Unified / Mobile / Final",
-        ConfigurationSaving={Enabled=true,FolderName="PD_V15",FileName="cfg"},
+        Name="Project Delta v16", LoadingTitle="olliE's bench",
+        LoadingSubtitle="Unified / Mobile / No-Drift",
+        ConfigurationSaving={Enabled=true,FolderName="PD_V16",FileName="cfg"},
         Discord={Enabled=false}, KeySystem=false,
     })
     local CT=W:CreateTab("Combat",   4483362458)
@@ -1163,12 +1192,12 @@ if Rayfield then
     ST:CreateColorPicker({Name="Tracer",        Color=CFG.P_TracerColor, Flag="C_Tracer", Callback=function(c) CFG.P_TracerColor=c end})
 
     Rayfield:Notify({
-        Title="Project Delta v15",
-        Content="Loot hides on open | No ? icons | 6-path container detection",
+        Title="Project Delta v16",
+        Content="No-drift loot ESP | HoldBegan + ClickDetector open | Dot-label format",
         Duration=5,
     })
 end
 
 table.insert(CONN, LP.OnTeleport:Connect(function()
-    pcall(function() getgenv().PD_V15_DESTROY() end)
+    pcall(function() getgenv().PD_V16_DESTROY() end)
 end))
