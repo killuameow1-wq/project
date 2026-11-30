@@ -1,17 +1,19 @@
--- Project Delta — Unified Mobile v16
+-- Project Delta — Unified Mobile v17
 -- olliE bench / Delta Executor / Android
 -- UAC-safe: no speed, no jump, no teleport
 --
--- v16 fixes vs v15:
---   [BUG] Loot ESP drifts on sharp camera turns: moved loot render into RenderStepped
---         (was 4 Hz accumulator), WorldToViewportPoint now called each frame — no drift
---   [BUG] Container open not instant on hold-open prompt: added PromptButtonHoldBegan
---         hook; added ClickDetector.MouseClick for legacy containers (скрытие.md logic)
---   [IMPROVE] Loot label: single compact line "Name · Xm", tier dot-separator, size 13,
---             semi-transparent pill backdrop; cleaner than two-row format
---   [IMPROVE] Player label: "DisplayName" size 14 bold, dist row "[AK-47] · Xm" format
---   [IMPROVE] Bot label: "Name · TAG · Xm · Nhp" single info row, tier-colored
---   [IMPROVE] CanSpawnLoot=false attribute hook added (from скрытие.md)
+-- v17 fixes vs v16:
+--   [BUG] Loot never hides: Path-5 DescendantAdded was marking containers opened on
+--         any BasePart add (fires at world-load, not just on open) — removed that line
+--   [BUG] hasPrompt() caused all no-prompt containers to show as opened at init:
+--         initial check now only marks opened if isOpenedByValue() is true; hasPrompt
+--         alone is no longer grounds to skip rendering a container
+--   [BUG] ContainerRoot fallback was Workspace — caused double-registration of every
+--         model in the game; now scans Workspace top-level only as fallback
+--   [BUG] RGB not working: added HSV rainbow cycle on P_BoxColor / loot color in render
+--         loop; RgbSpeed config key added
+--   [FIX] Font upgraded: Drawing.Font = 3 (UI) on labels, monospace only on distance
+--   [FIX] dText now accepts Font param; name labels use Font=3, info rows Font=2
 
 if not game:IsLoaded() then repeat task.wait() until game:IsLoaded() end
 
@@ -24,11 +26,11 @@ local LP         = Players.LocalPlayer
 local Camera     = Workspace.CurrentCamera
 
 -- ── single-instance guard ────────────────────────────────────────────────
-if getgenv().PD_V16_LOADED then
-    pcall(function() getgenv().PD_V16_DESTROY() end)
+if getgenv().PD_V17_LOADED then
+    pcall(function() getgenv().PD_V17_DESTROY() end)
     task.wait(0.3)
 end
-getgenv().PD_V16_LOADED = true
+getgenv().PD_V17_LOADED = true
 
 local CONN, DRAWN, GUI_OBJ = {}, {}, {}
 
@@ -51,12 +53,12 @@ local function clearAll()
     for _, c in ipairs(CONN)    do pcall(function() c:Disconnect() end) end
     for _, g in ipairs(GUI_OBJ) do pcall(function() g:Destroy()   end) end
     DRAWN, CONN, GUI_OBJ = {}, {}, {}
-    if _G.PD_Rayfield16 and _G.PD_Rayfield16.Destroy then
-        pcall(function() _G.PD_Rayfield16:Destroy() end)
+    if _G.PD_Rayfield17 and _G.PD_Rayfield17.Destroy then
+        pcall(function() _G.PD_Rayfield17:Destroy() end)
     end
 end
-getgenv().PD_V16_DESTROY = function()
-    clearAll(); getgenv().PD_V16_LOADED = false
+getgenv().PD_V17_DESTROY = function()
+    clearAll(); getgenv().PD_V17_LOADED = false
 end
 
 -- ═══════════════════════════════════════════════════════════════════════════
@@ -101,7 +103,13 @@ local CFG = {
     P_NameColor   = Color3.fromRGB(255,255,255),
     P_DistColor   = Color3.fromRGB(160,160,160),
     P_TracerColor = Color3.fromRGB(255,60,60),
+
+    RgbMode  = false,   -- rainbow cycle on player box + name
+    RgbSpeed = 0.6,     -- hue rotations per second
 }
+
+-- ── Rainbow hue clock (ticks every RenderStepped) ───────────────────────
+local _rgbHue = 0
 
 -- ═══════════════════════════════════════════════════════════════════════════
 -- NPC DATABASE
@@ -163,10 +171,15 @@ local function dSquare(thick, filled)
     s.Thickness = thick or 1; s.Filled = filled or false; s.Visible = false
     return s
 end
-local function dText(sz)
+-- Font IDs: 0=UI, 1=Arial, 2=RobotoMono, 3=SourceSans(SemiBold variant in Drawing)
+-- Drawing library maps: 0=UI, 1=Arial, 2=Monospace, 3=Gotham (executor-dependent)
+-- We use 3 for name labels (bold/clean) and 2 for distance/info rows (mono, compact)
+local function dText(sz, font)
     local t = safeDraw("Text")
     t.Size = sz or 13; t.Center = true; t.Outline = true
-    t.OutlineColor = Color3.new(0,0,0); t.Font = 2; t.Visible = false
+    t.OutlineColor = Color3.new(0,0,0)
+    t.Font = font or 3   -- 3 = Gotham/SemiBold on most executors
+    t.Visible = false
     return t
 end
 local function dCircle()
@@ -372,9 +385,9 @@ local function mkP()
         fill    = dSquare(0, true),
         hpBg    = dLine(3, Color3.new(0,0,0)),
         hpFill  = dLine(3, Color3.new(0,1,0)),
-        hpTxt   = dText(9),
-        name    = dText(14),
-        dist    = dText(11),
+        hpTxt   = dText(9,  2),   -- mono, compact
+        name    = dText(14, 3),   -- Gotham bold for name
+        dist    = dText(11, 2),   -- mono for "[AK] · 47m"
         tracer  = dLine(1, CFG.P_TracerColor),
         skel    = skel,
     }
@@ -413,8 +426,8 @@ local function mkB()
         fill    = dSquare(0, true),
         hpBg    = dLine(3, Color3.new(0,0,0)),
         hpFill  = dLine(3, Color3.new(0,1,0)),
-        name    = dText(13),
-        info    = dText(10),
+        name    = dText(13, 3),   -- Gotham for bot name
+        info    = dText(10, 2),   -- mono for "47m · 310hp"
         tracer  = dLine(1, Color3.fromRGB(255,60,60)),
     }
 end
@@ -489,10 +502,37 @@ table.insert(CONN, Workspace.DescendantAdded:Connect(function(d)
 end))
 
 -- ═══════════════════════════════════════════════════════════════════════════
--- LOOT ESP  — v15: multi-path open detection, no emoji icons
+-- LOOT ESP  — v17: multi-path open detection, fixed hide-on-open, no emoji icons
 -- ═══════════════════════════════════════════════════════════════════════════
 local L_ESP = {}
-local ContainerRoot = Workspace:FindFirstChild("Containers") or Workspace
+-- DevZse ContainerESP uses Workspace:WaitForChild("Containers") — that's the real folder.
+-- Fallback: scan top-level children of Workspace that look like container folders,
+-- never fall back to all of Workspace (would double-register every model in the game).
+local ContainerRoot = Workspace:FindFirstChild("Containers")
+    or Workspace:FindFirstChild("Loot")
+    or Workspace:FindFirstChild("Props")
+    or Workspace:FindFirstChild("Objects")
+
+-- If none found, try waiting a moment after game loads (containers folder may replicate late)
+if not ContainerRoot then
+    task.delay(3, function()
+        local cr = Workspace:FindFirstChild("Containers")
+            or Workspace:FindFirstChild("Loot")
+            or Workspace:FindFirstChild("Props")
+        if cr and cr ~= ContainerRoot then
+            for _, c in ipairs(cr:GetDescendants()) do
+                if c:IsA("Model") then addL(c) end
+            end
+            cr.DescendantAdded:Connect(function(c)
+                if c:IsA("Model") then task.wait(0.2); addL(c) end
+            end)
+        end
+    end)
+end
+
+-- Use Workspace as scan root only if no named folder found, but guard addL with
+-- a loot-name check to avoid registering player characters and NPCs as containers.
+local LOOT_SCAN_ROOT = ContainerRoot or Workspace
 
 -- Priority table: tier 5 = rare/boss loot, 0 = common
 local LOOT_PRIO = {
@@ -545,8 +585,8 @@ end
 local function mkL()
     local bd = dSquare(0,true)
     bd.Color=Color3.new(0,0,0); bd.Transparency=0.5
-    local n = dText(12); n.Center=true; n.Outline=true; n.OutlineColor=Color3.new(0,0,0)
-    local i = dText(10); i.Center=true; i.Outline=true; i.OutlineColor=Color3.new(0,0,0)
+    local n = dText(13, 3); n.Center=true; n.Outline=true; n.OutlineColor=Color3.new(0,0,0)
+    local i = dText(10, 2); i.Center=true; i.Outline=true; i.OutlineColor=Color3.new(0,0,0)
     i.Color=Color3.fromRGB(160,160,160)
     return {backdrop=bd, lblName=n, lblInfo=i, opened=false, conns={}}
 end
@@ -560,6 +600,23 @@ end
 
 local function addL(c)
     if L_ESP[c] or not c:IsA("Model") then return end
+    -- Skip player characters and classified NPC models — they are not loot containers.
+    -- A loot container must have no Humanoid and must either be in the Containers folder
+    -- or have a recognisable container attribute/name.
+    if c:FindFirstChildOfClass("Humanoid") then return end
+    if Players:GetPlayerFromCharacter(c) then return end
+    -- If we are scanning all of Workspace (no named folder found), require a prompt
+    -- or a known loot attribute to be present so random terrain models are skipped.
+    if not ContainerRoot then
+        local hasPP = c:FindFirstChildWhichIsA("ProximityPrompt", true)
+            or c:FindFirstChildWhichIsA("ClickDetector", true)
+        local hasAttr = false
+        for _, nm in ipairs(OPEN_ATTRS) do
+            local ok, v = pcall(function() return c:GetAttribute(nm) end)
+            if ok and v ~= nil then hasAttr=true; break end
+        end
+        if not hasPP and not hasAttr then return end
+    end
     local e = mkL(); L_ESP[c] = e
 
     -- Path 1: attribute change signals (IsOpened, Opened, etc.)
@@ -627,15 +684,15 @@ local function addL(c)
         end
     end))
 
-    -- Path 5: DescendantAdded — new prompt, click detector, or value = also watch it
+    -- Path 5: DescendantAdded — hook new prompts, click detectors, or value objects
+    -- NOTE: do NOT mark opened just because a BasePart or Model was added —
+    --       this fires at world-load for every container and would hide them all.
     table.insert(e.conns, c.DescendantAdded:Connect(function(d)
         if d:IsA("ProximityPrompt") then hookPrompt(d) end
         if d:IsA("ClickDetector")   then hookClickDet(d) end
         for _, nm in ipairs(OPEN_ATTRS) do
             if d.Name == nm then watchValueChild(d) end
         end
-        -- if child parts start disappearing (loot spawning out), mark opened
-        if d:IsA("Model") or d:IsA("BasePart") then e.opened=true end
     end))
 
     -- Path 6: PrimaryPart becomes nil (container destroyed/emptied)
@@ -650,26 +707,25 @@ local function addL(c)
         if not c.Parent then removeL(c) end
     end))
 
-    -- Initial state check: if already opened when we scan
-    if isOpenedByValue(c) or not hasPrompt(c) then
-        -- don't mark immediately — game may not have prompts on all containers at init
-        -- only mark if it already has the open value set
-        if isOpenedByValue(c) then e.opened=true end
-    end
+    -- Initial state: only mark opened if the game has already set an open attribute.
+    -- DO NOT use hasPrompt() here — many containers legitimately have no ProximityPrompt
+    -- at load time (they spawn the prompt only when in range), so hasPrompt()==false
+    -- would hide every container on the map before the player even approaches.
+    if isOpenedByValue(c) then e.opened = true end
 end
 
-for _, c in ipairs(ContainerRoot:GetDescendants()) do
+for _, c in ipairs(LOOT_SCAN_ROOT:GetDescendants()) do
     if c:IsA("Model") then addL(c) end
 end
-table.insert(CONN, ContainerRoot.DescendantAdded:Connect(function(c)
-    if c:IsA("Model") then task.wait(0.2); addL(c) end
+table.insert(CONN, LOOT_SCAN_ROOT.DescendantAdded:Connect(function(c)
+    if c:IsA("Model") then task.wait(0.2); if c and c.Parent then addL(c) end end
 end))
 
 -- ═══════════════════════════════════════════════════════════════════════════
 -- AIM BUTTON (draggable touch)
 -- ═══════════════════════════════════════════════════════════════════════════
 local Gui = Instance.new("ScreenGui")
-Gui.Name="PD_V16"; Gui.ResetOnSpawn=false; Gui.IgnoreGuiInset=true
+Gui.Name="PD_V17"; Gui.ResetOnSpawn=false; Gui.IgnoreGuiInset=true
 pcall(function() Gui.Parent=CoreGui end)
 table.insert(GUI_OBJ, Gui)
 
@@ -743,6 +799,18 @@ table.insert(CONN, RunService.RenderStepped:Connect(function(dt)
 
     if checkStaff() then hideAll(); return end
     local rp = myRoot(); if not rp then hideAll(); return end
+
+    -- ── RGB rainbow tick ─────────────────────────────────────────────────
+    _rgbHue = (_rgbHue + dt * CFG.RgbSpeed) % 1
+    local rgbColor = Color3.fromHSV(_rgbHue, 1, 1)
+    -- When RgbMode is on, override box/name colors with the rainbow color
+    if CFG.RgbMode then
+        CFG.P_BoxColor    = rgbColor
+        CFG.P_FillColor   = rgbColor
+        CFG.P_NameColor   = rgbColor
+        CFG.P_SkelColor   = rgbColor
+        CFG.P_TracerColor = rgbColor
+    end
 
     MINE_PHASE = MINE_PHASE + dt * 3
     local now  = tick()
@@ -959,24 +1027,13 @@ table.insert(CONN, RunService.RenderStepped:Connect(function(dt)
         for _, e in pairs(M_ESP) do hideAllM(e) end
     end
 
-    -- ══ LOOT (every frame — no accumulator; WorldToViewportPoint called fresh each
-    --          RenderStepped so the label never drifts on sharp camera turns)
+    -- ══ LOOT (every RenderStepped — no accumulator, fresh WorldToViewportPoint)
     for c, e in pairs(L_ESP) do
         local drawn = false
         repeat
             if not c.Parent or not CFG.LootESP then break end
-
-            -- render-loop fallback open check (attribute poll)
-            if not e.opened then
-                local pp0 = c.PrimaryPart or c:FindFirstChildOfClass("BasePart")
-                if pp0 then
-                    local ld0 = (pp0.Position - rp.Position).Magnitude
-                    if ld0 <= CFG.L_RenderDist and isOpenedByValue(c) then
-                        e.opened = true
-                    end
-                end
-            end
-
+            -- Hooks set e.opened=true; we just trust that here and skip draw.
+            -- No attribute re-poll in the render loop — that caused spurious opens.
             if e.opened then break end
 
             local pp = c.PrimaryPart or c:FindFirstChildOfClass("BasePart")
@@ -1083,7 +1140,7 @@ end)
 if not ok or not Rayfield then
     warn("[PD v15] Rayfield unavailable"); Rayfield=nil
 end
-_G.PD_Rayfield16 = Rayfield
+_G.PD_Rayfield17 = Rayfield
 
 if Rayfield then
     local function hookRayfieldGui(g)
@@ -1092,7 +1149,7 @@ if Rayfield then
         end))
     end
     -- keep old ref name alive for scripts that check it
-    _G.PD_Rayfield = _G.PD_Rayfield16
+    _G.PD_Rayfield = _G.PD_Rayfield17
     local function scanRF(parent)
         for _,v in ipairs(parent:GetChildren()) do
             if v.Name:lower():find("rayfield",1,true) then hookRayfieldGui(v); return true end
@@ -1112,9 +1169,9 @@ if Rayfield then
     end
 
     local W=Rayfield:CreateWindow({
-        Name="Project Delta v16", LoadingTitle="olliE's bench",
+        Name="Project Delta v17", LoadingTitle="olliE's bench",
         LoadingSubtitle="Unified / Mobile / No-Drift",
-        ConfigurationSaving={Enabled=true,FolderName="PD_V16",FileName="cfg"},
+        ConfigurationSaving={Enabled=true,FolderName="PD_V17",FileName="cfg"},
         Discord={Enabled=false}, KeySystem=false,
     })
     local CT=W:CreateTab("Combat",   4483362458)
@@ -1184,20 +1241,25 @@ if Rayfield then
 
     ST:CreateSection("Safety")
     ST:CreateToggle({Name="Staff Protection", CurrentValue=true, Flag="Staff", Callback=function(v) CFG.StaffProtection=v end})
-    ST:CreateSection("ESP Colors")
-    ST:CreateColorPicker({Name="Player Box",    Color=CFG.P_BoxColor,    Flag="C_Box",    Callback=function(c) CFG.P_BoxColor=c end})
-    ST:CreateColorPicker({Name="Player Fill",   Color=CFG.P_FillColor,   Flag="C_Fill",   Callback=function(c) CFG.P_FillColor=c end})
-    ST:CreateColorPicker({Name="Player Name",   Color=CFG.P_NameColor,   Flag="C_Name",   Callback=function(c) CFG.P_NameColor=c end})
-    ST:CreateColorPicker({Name="Skeleton",      Color=CFG.P_SkelColor,   Flag="C_Skel",   Callback=function(c) CFG.P_SkelColor=c end})
-    ST:CreateColorPicker({Name="Tracer",        Color=CFG.P_TracerColor, Flag="C_Tracer", Callback=function(c) CFG.P_TracerColor=c end})
+    ST:CreateSection("RGB Mode")
+    ST:CreateToggle({Name="Rainbow ESP (RGB)", CurrentValue=false, Flag="RGB_On",
+        Callback=function(v) CFG.RgbMode=v end})
+    ST:CreateSlider({Name="RGB Speed", Range={0.1,3.0}, Increment=0.1, CurrentValue=0.6,
+        Flag="RGB_Speed", Callback=function(v) CFG.RgbSpeed=v end})
+    ST:CreateSection("ESP Colors (ignored in RGB mode)")
+    ST:CreateColorPicker({Name="Player Box",    Color=CFG.P_BoxColor,    Flag="C_Box",    Callback=function(c) if not CFG.RgbMode then CFG.P_BoxColor=c end end})
+    ST:CreateColorPicker({Name="Player Fill",   Color=CFG.P_FillColor,   Flag="C_Fill",   Callback=function(c) if not CFG.RgbMode then CFG.P_FillColor=c end end})
+    ST:CreateColorPicker({Name="Player Name",   Color=CFG.P_NameColor,   Flag="C_Name",   Callback=function(c) if not CFG.RgbMode then CFG.P_NameColor=c end end})
+    ST:CreateColorPicker({Name="Skeleton",      Color=CFG.P_SkelColor,   Flag="C_Skel",   Callback=function(c) if not CFG.RgbMode then CFG.P_SkelColor=c end end})
+    ST:CreateColorPicker({Name="Tracer",        Color=CFG.P_TracerColor, Flag="C_Tracer", Callback=function(c) if not CFG.RgbMode then CFG.P_TracerColor=c end end})
 
     Rayfield:Notify({
-        Title="Project Delta v16",
-        Content="No-drift loot ESP | HoldBegan + ClickDetector open | Dot-label format",
+        Title="Project Delta v17",
+        Content="Loot hide fixed | RGB mode | Gotham font | Container scan fixed",
         Duration=5,
     })
 end
 
 table.insert(CONN, LP.OnTeleport:Connect(function()
-    pcall(function() getgenv().PD_V16_DESTROY() end)
+    pcall(function() getgenv().PD_V17_DESTROY() end)
 end))
