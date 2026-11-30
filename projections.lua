@@ -1,21 +1,25 @@
--- Project Delta — Unified Mobile v21
+-- Project Delta — Unified Mobile v20
 -- olliE bench / Delta Executor / Android
 -- UAC-safe: no speed, no jump, no teleport
 --
--- v21 changelog vs v20:
---   [FIX] Skeleton colour — line.Transparency = 0 теперь явно ставится в render loop;
---         safeDraw больше не оставляет прозрачность undefined.
---         skelCol() корректно возвращает sRGB или P_SkelColor без конфликта с pRGB.
---   [FIX] _sHue инициализирован в 0.5 (180° фазовый сдвиг от _pHue=0),
---         при выключении/включении P_RGB_Skel хью не сбрасывается — нет прыжка цвета.
---   [NEW] Loot ESP полностью переписан с нуля:
---         · Новый mkL: circle-dot + тонкое кольцо + solid-backdrop (tier-цвет, opacity 0.55)
---           + lblName крупнее (13px, bold font) + lblDist меньше (10px, grey)
---         · Дистанция на отдельной строке под названием — как в топ-скриптах
---         · fade-alpha только на opacity backdrop и transparency текста, не на цвете кружка
---         · purgeL идентичен v20 (проверен)
---   [FIX] HP bar — явный Transparency=0 на fillSq и 0.3 на bgSq в каждом render кадре
---   [FIX] Loot purge — все сигналы из v20 сохранены без изменений
+-- v20 changes vs v19:
+--   [FIX] Loot ESP полностью переписан с нуля:
+--         · Архитектура из loot_purge_patch + LootEspV1
+--         · Удаление ESP при открытии контейнера (все 4 сигнала)
+--         · Слабые weak-таблицы — нет утечек памяти
+--         · Нет иконок/символов в названии лута (★▲+·)
+--         · Красивый стиль: цветная полоска-акцент + имя + дистанция
+--         · Категории: RARE (красный) / MIL (оранжевый) / MED (жёлтый) / STD (серый)
+--   [FIX] Skeleton colour: Color пишется в каждом фрейме независимо от Visible
+--         → убраны все пути, где line.Color мог не обновляться
+--   [FIX] HP bar: чистая вертикальная полоска слева от бокса, без текста hp
+--         · Плавный цветовой градиент green→red по здоровью
+--         · Тонкая тёмная подложка 3px, fill поверх
+--   [FIX] B_FillColor теперь корректно читается (был баг v18)
+--   [FIX] cleanWatchedContainers: dead-лист перед killLootDraw
+--   [FIX] hookPrompt: нет дублирования соединений
+--   [NEW] Loot рендер: backdrop с закруглённым акцентом, чёткий читабельный текст
+--   [KEEP] RGB per-element, dual hue clocks, corner box, mine ESP, aimbot
 
 if not game:IsLoaded() then repeat task.wait() until game:IsLoaded() end
 
@@ -28,11 +32,11 @@ local LP         = Players.LocalPlayer
 local Camera     = Workspace.CurrentCamera
 
 -- ── single-instance guard ────────────────────────────────────────────────
-if getgenv().PD_V21_LOADED then
-    pcall(function() getgenv().PD_V21_DESTROY() end)
+if getgenv().PD_V20_LOADED then
+    pcall(function() getgenv().PD_V20_DESTROY() end)
     task.wait(0.3)
 end
-getgenv().PD_V21_LOADED = true
+getgenv().PD_V20_LOADED = true
 
 local CONN, DRAWN, GUI_OBJ = {}, {}, {}
 
@@ -44,28 +48,23 @@ local function isStub(d) return getmetatable(d) == STUB_MT end
 
 local function safeDraw(class)
     local ok, obj = pcall(Drawing.new, class)
-    if ok and obj then
-        -- [FIX v21] явно сбрасываем прозрачность — executor'ы могут оставить мусор
-        pcall(function() obj.Transparency = 0 end)
-        table.insert(DRAWN, obj)
-        return obj
-    end
+    if ok and obj then table.insert(DRAWN, obj); return obj end
     return stub()
 end
 local function safeRemove(d)
     if d and not isStub(d) then pcall(function() d:Remove() end) end
 end
 local function clearAll()
-    for _, o in ipairs(DRAWN)   do pcall(function() o:Remove()    end) end
+    for _, o in ipairs(DRAWN)   do pcall(function() o:Remove()     end) end
     for _, c in ipairs(CONN)    do pcall(function() c:Disconnect() end) end
-    for _, g in ipairs(GUI_OBJ) do pcall(function() g:Destroy()   end) end
+    for _, g in ipairs(GUI_OBJ) do pcall(function() g:Destroy()    end) end
     DRAWN, CONN, GUI_OBJ = {}, {}, {}
-    if _G.PD_Rayfield21 and _G.PD_Rayfield21.Destroy then
-        pcall(function() _G.PD_Rayfield21:Destroy() end)
+    if _G.PD_Rayfield20 and _G.PD_Rayfield20.Destroy then
+        pcall(function() _G.PD_Rayfield20:Destroy() end)
     end
 end
-getgenv().PD_V21_DESTROY = function()
-    clearAll(); getgenv().PD_V21_LOADED = false
+getgenv().PD_V20_DESTROY = function()
+    clearAll(); getgenv().PD_V20_LOADED = false
 end
 
 -- ═══════════════════════════════════════════════════════════════════════════
@@ -108,8 +107,10 @@ local CFG = {
     B_RGB_Name=false, B_RGB_Dist=false, B_RGB_Tracer=false,
     B_RgbSpeed=0.6,
 
-    -- ── Loot / Mine ──
+    -- ── Loot ──
     LootESP=true, L_RenderDist=250,
+
+    -- ── Mine ──
     MineESP=true, M_RenderDist=200,
 
     -- ── Aim ──
@@ -131,19 +132,12 @@ local CFG = {
 }
 
 -- ── Rainbow hue clocks ───────────────────────────────────────────────────
--- [FIX v21] _sHue стартует с 0.5 — ровно 180° от _pHue=0.
---           Движется своим тиком, не пересекается с pRGB визуально.
-local _pHue, _bHue, _sHue = 0, 0, 0.5
-local pRGB  = Color3.fromHSV(0,   1, 1)
-local bRGB  = Color3.fromHSV(0.5, 1, 1)
-local sRGB  = Color3.fromHSV(0.5, 1, 1)   -- skeleton — стартует с другого hue
+local _pHue, _bHue = 0, 0
+local pRGB = Color3.fromHSV(0,1,1)
+local bRGB = Color3.fromHSV(0.5,1,1)
 
 local function pCol(flag, staticCol) return CFG[flag] and pRGB or staticCol end
 local function bCol(flag, staticCol) return CFG[flag] and bRGB or staticCol end
--- [FIX v21] skelCol() — использует sRGB (независимый clock), не pRGB
-local function skelCol()
-    return CFG.P_RGB_Skel and sRGB or CFG.P_SkelColor
-end
 
 -- ═══════════════════════════════════════════════════════════════════════════
 -- NPC DATABASE
@@ -197,45 +191,32 @@ end
 
 local function dLine(thick, col)
     local l = safeDraw("Line")
-    l.Thickness=thick or 1
-    l.Color=col or Color3.new(1,1,1)
-    l.Transparency=0          -- [FIX v21] явно
-    l.Visible=false
+    l.Thickness=thick or 1; l.Color=col or Color3.new(1,1,1); l.Visible=false
     return l
 end
 local function dSquare(thick, filled)
     local s = safeDraw("Square")
-    s.Thickness=thick or 1
-    s.Filled=filled or false
-    s.Transparency=0          -- [FIX v21] явно
-    s.Visible=false
+    s.Thickness=thick or 1; s.Filled=filled or false; s.Visible=false
     return s
 end
 local function dText(sz, font)
     local t = safeDraw("Text")
     t.Size=sz or 13; t.Center=true; t.Outline=true
-    t.OutlineColor=Color3.new(0,0,0)
-    t.Font=font or 3
-    t.Transparency=0          -- [FIX v21] явно
-    t.Visible=false
+    t.OutlineColor=Color3.new(0,0,0); t.Font=font or 3; t.Visible=false
     return t
 end
 local function dCircle()
     local c = safeDraw("Circle")
-    c.Thickness=1.5; c.Filled=false; c.NumSides=24
-    c.Transparency=0          -- [FIX v21] явно
-    c.Visible=false
+    c.Thickness=1.5; c.Filled=false; c.NumSides=24; c.Visible=false
     return c
 end
 local function dCircleFilled()
     local c = safeDraw("Circle")
-    c.Filled=true; c.NumSides=20
-    c.Transparency=0          -- [FIX v21] явно
-    c.Visible=false
+    c.Filled=true; c.NumSides=20; c.Visible=false
     return c
 end
 
--- ── Corner box ───────────────────────────────────────────────────────────
+-- ── Corner box (thicker corners, 30% fraction) ───────────────────────────
 local CORNER_FRAC = 0.30
 local function newCornerBox(col)
     local t = {}
@@ -253,12 +234,7 @@ local function drawCornerBox(cb, bp, bs, col, show)
     local x2,y2 = bp.X+bs.X, bp.Y+bs.Y
     local function set(i,fx,fy,tx,ty)
         local l=cb[i]
-        if l then
-            l.From=Vector2.new(fx,fy); l.To=Vector2.new(tx,ty)
-            l.Color=col
-            l.Transparency=0  -- [FIX v21]
-            l.Visible=true
-        end
+        if l then l.From=Vector2.new(fx,fy); l.To=Vector2.new(tx,ty); l.Color=col; l.Visible=true end
     end
     set(1,x1,y1,x1+lx,y1); set(2,x1,y1,x1,y1+ly)
     set(3,x2,y1,x2-lx,y1); set(4,x2,y1,x2,y1+ly)
@@ -266,26 +242,27 @@ local function drawCornerBox(cb, bp, bs, col, show)
     set(7,x2,y2,x2-lx,y2); set(8,x2,y2,x2,y2-ly)
 end
 
--- ── Health bar: вертикальная полоска, БЕЗ цифр ───────────────────────────
--- [FIX v21] Transparency явно ставится в каждом кадре — не оставляем undefined
+-- ── Health bar: вертикальная полоска СЛЕВА от бокса (3px wide) ──────────
+-- [FIX v20] убран hpTxt / цифры; полоска рисуется чисто
+-- barX = левый край бокса - 6
 local function drawHpBar(bgSq, fillSq, barX, topY, boxH, ratio, show)
     if not show then
         bgSq.Visible=false; fillSq.Visible=false; return
     end
     local h   = math.max(boxH, 6)
-    local BAR = 4
-    -- фон
+    local BAR = 3
+    -- подложка
     bgSq.Position    = Vector2.new(barX, topY)
     bgSq.Size        = Vector2.new(BAR, h)
-    bgSq.Color       = Color3.fromRGB(15, 15, 15)
-    bgSq.Transparency= 0.3   -- [FIX v21] всегда 0.3, не мусор от executor
+    bgSq.Color       = Color3.fromRGB(15,15,15)
+    bgSq.Transparency= 0.25
     bgSq.Visible     = true
-    -- заливка: зелёный → жёлтый → красный
+    -- заливка: зелёный при полном HP, красный при низком
     local fh = math.max(h * ratio, 1)
     fillSq.Position    = Vector2.new(barX, topY + h - fh)
     fillSq.Size        = Vector2.new(BAR, fh)
-    fillSq.Color       = Color3.fromHSV(ratio * 0.33, 1, 1)
-    fillSq.Transparency= 0   -- [FIX v21] всегда 0
+    fillSq.Color       = Color3.fromHSV(ratio * 0.33, 0.95, 1)
+    fillSq.Transparency= 0
     fillSq.Visible     = true
 end
 
@@ -378,11 +355,9 @@ local function hideAllB(o)
     for _, k in ipairs(B_FIELDS) do o[k].Visible=false end
 end
 
--- [v21] Новые поля лута: dot, ring, backdrop, lblName, lblDist
 local function hideAllL(e)
-    e.dot.Visible=false; e.ring.Visible=false
-    e.backdrop.Visible=false
-    e.lblName.Visible=false; e.lblDist.Visible=false
+    e.accent.Visible=false; e.backdrop.Visible=false
+    e.dot.Visible=false; e.lblName.Visible=false; e.lblDist.Visible=false
 end
 local function hideAllM(e)
     e.circle.Visible=false; e.cross1.Visible=false
@@ -446,11 +421,7 @@ local P_ESP = {}
 
 local function mkP()
     local skel = {}
-    for i = 1, SKEL_N do
-        local l = dLine(1, CFG.P_SkelColor)
-        l.Transparency = 0  -- [FIX v21]
-        skel[i] = l
-    end
+    for i = 1, SKEL_N do skel[i] = dLine(1, CFG.P_SkelColor) end
     return {
         corners = newCornerBox(CFG.P_BoxColor),
         fill    = dSquare(0, true),
@@ -572,75 +543,340 @@ table.insert(CONN, Workspace.DescendantAdded:Connect(function(d)
 end))
 
 -- ═══════════════════════════════════════════════════════════════════════════
--- LOOT ESP  — v21: переписан с нуля
+-- LOOT ESP v20 — ПОЛНАЯ ПЕРЕЗАПИСЬ
+-- Архитектура: loot_purge_patch + LootEspV1 + новый визуальный стиль
 -- ═══════════════════════════════════════════════════════════════════════════
 
--- ── Loot priority / colour ───────────────────────────────────────────────
-local LOOT_PRIO = {
-    -- tier 5 — RARE (красный)
-    Safe=5, ["KGB Cache"]=5, ["KGB Satchel Bag"]=5, ["KGB Satchel"]=5,
-    Airdrop=5, ["Military Supply Drop"]=5, ["EDF Supply Drop"]=5,
-    ["Hidden Cache"]=5, ["Hidden Stash"]=5, Stash=5, ["Secret Cache"]=5,
-    ["Helix Case"]=5, ["Organ Cooler"]=5, ["Serum Case"]=5, ["Stim Box"]=5,
-    ["Gift Box"]=5, ["Small Gift Box"]=5, ["Medium Gift Box"]=5, ["Large Gift Box"]=5,
-    ["Large Abpopa Box"]=5, ["Large Abpopa Crate"]=5,
-    ["Small Abpopa Box"]=5, ["Small Abpopa Crate"]=5,
-    PC=5, Computer=5, Laptop=5, Server=5, ["Server Rack"]=5,
-    ["Hacker Computer"]=5, Electronics=5,
-    -- tier 4 — MIL (оранжевый)
-    ["Military Crate"]=4, ["Military Box"]=4, ["Supply Drop"]=4,
-    ["Weapon Cache"]=4, ["Weapon Box"]=4, ["Weapon Crate"]=4,
-    ["Ammo Box"]=4, ["Ammo Crate"]=4, ["Grenade Crate"]=4, ["Grenade Box"]=4,
-    ["Shipping Crate"]=4, ["Large Shipping Crate"]=4,
-    ["Filing Cabinet"]=4, Locker=4,
-    ["Modification Station"]=4, Toolbox=4, ["Tool Box"]=4,
-    ["Sports Bag"]=4, ["Satchel Bag"]=4, ["Tactical Bag"]=4,
-    -- tier 3 — MED (жёлтый)
-    Medbag=3, ["Medical Bag"]=3, Medkit=3, ["First Aid Kit"]=3,
-    ["Crash Bag"]=3, ["Cash Register"]=3, Lunchbox=3,
-    ["Food Crate"]=3, Fridge=3, Freezer=3,
-    -- tier 2 — COM (голубой)
-    ["Ammo Pouch"]=2, Backpack=2, Rucksack=2, Bag=2,
+-- ── Категории лута ────────────────────────────────────────────────────────
+-- Тир 5 — RARE (красный): тайники, сейфы, электроника, аирдроп, ABPOPA
+local RARE_EXACT = {
+    ["hidden cache"]=true,["hidden stash"]=true,["stash"]=true,
+    ["secret cache"]=true,["buried cache"]=true,["hidden box"]=true,
+    ["safe"]=true,["cash register"]=true,
+    ["helix case"]=true,["organ cooler"]=true,
+    ["serum case"]=true,["stim box"]=true,
+    ["kgb satchel bag"]=true,["kgb satchel"]=true,
+    ["weapon harness"]=true,["rucksack"]=true,
+    ["keychain"]=true,
+    ["gift box"]=true,["small gift box"]=true,
+    ["medium gift box"]=true,["large gift box"]=true,
+    ["large abpopa box"]=true,["large abpopa crate"]=true,
+    ["small abpopa box"]=true,["small abpopa crate"]=true,
+    ["abpopa box"]=true,["abpopa crate"]=true,
+    ["pc"]=true,["computer"]=true,["computer case"]=true,
+    ["system unit"]=true,["pc case"]=true,["server"]=true,
+    ["server rack"]=true,["hacker computer"]=true,
+    ["laptop"]=true,["electronics"]=true,
+    ["military supply drop"]=true,["edf supply drop"]=true,
+}
+local RARE_KEYS = {
+    "hidden","cache","stash","secret","buried",
+    "safe","register","helix","organ","serum","stim",
+    "kgb satchel","abpopa","gift box",
+    "weapon harness","rucksack","keychain",
+    "supply drop","military supply",
+    "laptop","hacker","server rack","server",
+    "pc case","system unit","electronics",
 }
 
--- [v21] Цвета лута с насыщенностью как в топ-скриптах
-local function lootColor(p)
-    if p>=5 then return Color3.fromRGB(255, 60,  60)  end  -- RED   (редкий)
-    if p>=4 then return Color3.fromRGB(255,165,   0)  end  -- ORANGE (военный)
-    if p>=3 then return Color3.fromRGB(240,210,   0)  end  -- YELLOW (мед/еда)
-    if p>=2 then return Color3.fromRGB(80, 210, 255)  end  -- CYAN  (обычный)
-    return               Color3.fromRGB(185,185, 185)       -- GREY  (неизвестный)
+-- Тир 4 — MIL (оранжевый): военные ящики, оружие, снаряжение
+local MIL_EXACT = {
+    ["military box"]=true,["military crate"]=true,
+    ["large military box"]=true,["small military box"]=true,
+    ["weapon box"]=true,["weapon crate"]=true,
+    ["ammo box"]=true,["ammo crate"]=true,
+    ["grenade crate"]=true,["grenade box"]=true,
+    ["satchel bag"]=true,["kgb bag"]=true,
+    ["sports bag"]=true,
+    ["toolbox"]=true,["tool box"]=true,
+    ["modification station"]=true,["modification bench"]=true,
+    ["filing cabinet"]=true,["locker"]=true,
+    ["shipping crate"]=true,
+    ["large shipping crate"]=true,["small shipping crate"]=true,
+    ["air drop"]=true,["edf supply"]=true,
+    ["military supply"]=true,["arsenal"]=true,["armory"]=true,
+    ["gun case"]=true,["rifle case"]=true,["pistol case"]=true,
+    ["tactical bag"]=true,["army bag"]=true,
+}
+local MIL_KEYS = {
+    "military box","military crate","military supply",
+    "weapon box","weapon crate","ammo box","ammo crate",
+    "grenade crate","grenade box",
+    "satchel bag","sports bag",
+    "toolbox","tool box",
+    "modification station","modification bench",
+    "filing cabinet","locker",
+    "shipping crate","air drop","edf supply",
+    "arsenal","armory","gun case","rifle case","pistol case",
+    "tactical bag","army bag",
+}
+
+-- Тир 3 — MED (жёлтый): медицина, еда, холодильники
+local MED_EXACT = {
+    ["med bag"]=true,["medical bag"]=true,["medkit"]=true,
+    ["first aid"]=true,["first aid kit"]=true,
+    ["crash bag"]=true,["lunchbox"]=true,
+    ["food crate"]=true,["ration"]=true,["provisions"]=true,
+    ["medical supply"]=true,["pharmacy"]=true,
+    ["fridge"]=true,["freezer"]=true,
+}
+local MED_KEYS = {
+    "med bag","medical bag","medkit","first aid","crash bag",
+    "lunchbox","food crate","ration","provision",
+    "medical supply","pharmacy","fridge","freezer",
+    "medical","food","water","heal","health","aid","drink",
+    "kitchen","grocery","drug","consumable",
+}
+
+-- Приоритет: rare > med > mil. Всё неизвестное → mil.
+local function lootCategory(name)
+    if not name then return "mil" end
+    local lo = name:lower()
+    if RARE_EXACT[lo] then return "rare" end
+    if MED_EXACT[lo]  then return "med"  end
+    if MIL_EXACT[lo]  then return "mil"  end
+    for _, k in ipairs(RARE_KEYS) do if lo:find(k,1,true) then return "rare" end end
+    for _, k in ipairs(MED_KEYS)  do if lo:find(k,1,true) then return "med"  end end
+    for _, k in ipairs(MIL_KEYS)  do if lo:find(k,1,true) then return "mil"  end end
+    return "mil"
 end
 
--- [v21] Фон backdrop тоже по тиру, но темнее
-local function lootBdColor(p)
-    if p>=5 then return Color3.fromRGB(80,  10, 10) end
-    if p>=4 then return Color3.fromRGB(70,  40,  0) end
-    if p>=3 then return Color3.fromRGB(55,  50,  0) end
-    if p>=2 then return Color3.fromRGB(0,   45, 70) end
-    return               Color3.fromRGB(20,  20, 20)
+local CAT_COLOR = {
+    rare = Color3.fromRGB(255, 55,  55),   -- красный
+    mil  = Color3.fromRGB(255, 155,  0),   -- оранжевый
+    med  = Color3.fromRGB(230, 215,  0),   -- жёлтый
+    std  = Color3.fromRGB(175, 175, 175),  -- серый
+}
+
+-- ── Loot state tables ──────────────────────────────────────────────────────
+-- L_ESP: obj → drawing entry. Присутствие = контейнер не открыт.
+local L_ESP             = {}
+-- Weak-key: GC'd Instance авто-удаляется (нет утечки)
+local LOpenedContainers = setmetatable({}, {__mode="k"})
+local LWatched          = {}   -- obj → true; защита от двойного hookup
+local LAttrConns        = {}   -- obj → {conn, ...}
+local LPromptConns      = {}   -- obj → {conn, ...}
+local LWatchedCorpses   = {}   -- corpse → true
+local lastLWatchClean   = 0
+local L_WATCH_INT       = 6
+
+-- ── Loot drawing factory ──────────────────────────────────────────────────
+-- Стиль v20: цветная полоска-акцент слева + тёмный backdrop + имя + дистанция
+local function mkL()
+    -- accent: вертикальная цветная полоска слева от backdrop
+    local accent = dSquare(0, true)
+    -- backdrop: тёмный фон за текстом
+    local bd = dSquare(0, true)
+    bd.Color=Color3.new(0,0,0); bd.Transparency=0.52
+    -- dot: маленькая точка в мире (позиция контейнера)
+    local dot = dCircleFilled()
+    -- name label
+    local n = dText(13, 3)
+    n.Center=false; n.Outline=true; n.OutlineColor=Color3.new(0,0,0)
+    -- dist label
+    local ds = dText(11, 2)
+    ds.Center=false; ds.Outline=true; ds.OutlineColor=Color3.new(0,0,0)
+    ds.Color=Color3.fromRGB(180,180,180)
+    return {
+        accent=accent, backdrop=bd,
+        dot=dot, lblName=n, lblDist=ds,
+        conns={},
+    }
 end
 
-local function lootPrio(dn)
-    if LOOT_PRIO[dn] then return LOOT_PRIO[dn] end
-    local lo = dn:lower()
-    for k,v in pairs(LOOT_PRIO) do
-        if lo:find(k:lower(),1,true) then return v end
-    end
-    return 0
+-- ── Core purge ─────────────────────────────────────────────────────────────
+local function purgeL(c)
+    local e = L_ESP[c]; if not e then return end
+    safeRemove(e.accent); safeRemove(e.backdrop)
+    safeRemove(e.dot); safeRemove(e.lblName); safeRemove(e.lblDist)
+    for _, cc in ipairs(e.conns) do pcall(function() cc:Disconnect() end) end
+    L_ESP[c] = nil
 end
 
--- ── Вспомогательные проверки ─────────────────────────────────────────────
+-- ── Attribute hooks ────────────────────────────────────────────────────────
 local OPEN_ATTRS = {"Opened","IsOpened","IsOpen","Open","Looted","Used"}
+
+local function hookContainerAttrs(c)
+    if LWatched[c] then return end
+    LWatched[c] = true
+    if not LAttrConns[c] then LAttrConns[c] = {} end
+
+    -- CanSpawnLoot = false → контейнер исчерпан (главный сигнал в PD)
+    pcall(function()
+        table.insert(LAttrConns[c], c:GetAttributeChangedSignal("CanSpawnLoot"):Connect(function()
+            local ok, v = pcall(function() return c:GetAttribute("CanSpawnLoot") end)
+            if ok and v == false then LOpenedContainers[c]=true; purgeL(c) end
+        end))
+    end)
+
+    -- Variants: IsOpened / Opened / etc.
+    for _, attr in ipairs(OPEN_ATTRS) do
+        pcall(function()
+            table.insert(LAttrConns[c], c:GetAttributeChangedSignal(attr):Connect(function()
+                local ok, v = pcall(function() return c:GetAttribute(attr) end)
+                if ok and v == true then LOpenedContainers[c]=true; purgeL(c) end
+            end))
+        end)
+    end
+
+    -- Inventory.ChildRemoved: 2s guard на инициализацию мира
+    local inv = c:FindFirstChild("Inventory")
+    if inv then
+        local initializing = true
+        task.delay(2, function() initializing = false end)
+        local function onInvChanged()
+            if initializing then return end
+            if #inv:GetChildren() == 0 then
+                LOpenedContainers[c]=true; purgeL(c)
+            end
+        end
+        pcall(function()
+            table.insert(LAttrConns[c], inv.ChildAdded:Connect(onInvChanged))
+            table.insert(LAttrConns[c], inv.ChildRemoved:Connect(onInvChanged))
+        end)
+    end
+
+    -- AncestryChanged: контейнер удалён из Workspace
+    pcall(function()
+        table.insert(LAttrConns[c], c.AncestryChanged:Connect(function()
+            if not c.Parent then task.defer(function() purgeL(c) end) end
+        end))
+    end)
+
+    -- DescendantAdded: late-spawn ProximityPrompt
+    table.insert(LAttrConns[c], c.DescendantAdded:Connect(function(d)
+        if d:IsA("ProximityPrompt") then
+            pcall(function()
+                if not LPromptConns[c] then LPromptConns[c]={} end
+                table.insert(LPromptConns[c], d.PromptTriggered:Connect(function()
+                    LOpenedContainers[c]=true; purgeL(c)
+                end))
+                table.insert(LPromptConns[c], d.PromptButtonHoldBegan:Connect(function()
+                    LOpenedContainers[c]=true; purgeL(c)
+                end))
+            end)
+        elseif d:IsA("ClickDetector") then
+            pcall(function()
+                if not LPromptConns[c] then LPromptConns[c]={} end
+                table.insert(LPromptConns[c], d.MouseClick:Connect(function()
+                    LOpenedContainers[c]=true; purgeL(c)
+                end))
+            end)
+        end
+    end))
+
+    -- DescendantRemoving: prompt destroyed = opened
+    table.insert(LAttrConns[c], c.DescendantRemoving:Connect(function(d)
+        if d:IsA("ProximityPrompt") then
+            task.delay(0.15, function()
+                if L_ESP[c] and not c:FindFirstChildWhichIsA("ProximityPrompt",true) then
+                    LOpenedContainers[c]=true; purgeL(c)
+                end
+            end)
+        end
+    end))
+end
+
+-- ── Prompt hooks ──────────────────────────────────────────────────────────
+local function hookPrompt(c)
+    -- [FIX v20] Защита от двойного соединения
+    if LPromptConns[c] and #LPromptConns[c] > 0 then return end
+    if not LPromptConns[c] then LPromptConns[c]={} end
+
+    local prompt = c:FindFirstChildWhichIsA("ProximityPrompt", true)
+    if prompt then
+        pcall(function()
+            table.insert(LPromptConns[c], prompt.PromptTriggered:Connect(function()
+                LOpenedContainers[c]=true; purgeL(c)
+            end))
+            table.insert(LPromptConns[c], prompt.PromptButtonHoldBegan:Connect(function()
+                LOpenedContainers[c]=true; purgeL(c)
+            end))
+        end)
+    end
+
+    local cd = c:FindFirstChildWhichIsA("ClickDetector", true)
+    if cd then
+        pcall(function()
+            table.insert(LPromptConns[c], cd.MouseClick:Connect(function()
+                LOpenedContainers[c]=true; purgeL(c)
+            end))
+        end)
+    end
+end
+
+local function watchContainer(c)
+    hookContainerAttrs(c)
+    hookPrompt(c)
+end
+
+-- ── Corpse inventory watch ─────────────────────────────────────────────────
+local function watchCorpseInv(corpse)
+    if LWatchedCorpses[corpse] then return end
+    LWatchedCorpses[corpse] = true
+    local inv = corpse:FindFirstChild("Inventory")
+    if not inv then return end
+    if not LAttrConns[corpse] then LAttrConns[corpse]={} end
+    pcall(function()
+        table.insert(LAttrConns[corpse], inv.ChildRemoved:Connect(function()
+            if #inv:GetChildren() == 0 then
+                LOpenedContainers[corpse]=true; purgeL(corpse)
+            end
+        end))
+    end)
+end
+
+-- ── Periodic dead-container cleanup ───────────────────────────────────────
+-- [FIX v20] dead-лист ПЕРЕД killLootDraw — не модифицируем во время pairs
+local function cleanLWatched()
+    local now = tick()
+    if now - lastLWatchClean < L_WATCH_INT then return end
+    lastLWatchClean = now
+
+    local dead = {}
+    for c in pairs(LWatched) do
+        if not c or not c.Parent then dead[#dead+1]=c end
+    end
+    for _, c in ipairs(dead) do
+        LWatched[c]           = nil
+        LOpenedContainers[c]  = nil
+        purgeL(c)   -- safe: guard внутри purgeL
+        if LPromptConns[c] then
+            for _, cn in ipairs(LPromptConns[c]) do pcall(function() cn:Disconnect() end) end
+            LPromptConns[c]=nil
+        end
+        if LAttrConns[c] then
+            for _, cn in ipairs(LAttrConns[c]) do pcall(function() cn:Disconnect() end) end
+            LAttrConns[c]=nil
+        end
+    end
+
+    local deadC = {}
+    for corpse in pairs(LWatchedCorpses) do
+        if not corpse or not corpse.Parent then deadC[#deadC+1]=corpse end
+    end
+    for _, corpse in ipairs(deadC) do
+        LWatchedCorpses[corpse]=nil
+        if LAttrConns[corpse] then
+            for _, cn in ipairs(LAttrConns[corpse]) do pcall(function() cn:Disconnect() end) end
+            LAttrConns[corpse]=nil
+        end
+    end
+end
+
+-- ── isLootContainer ────────────────────────────────────────────────────────
+local CONTAINER_KNOWN = {}
+-- заполняем из всех трёх словарей
+for k in pairs(RARE_EXACT) do CONTAINER_KNOWN[k]=true end
+for k in pairs(MIL_EXACT)  do CONTAINER_KNOWN[k]=true end
+for k in pairs(MED_EXACT)  do CONTAINER_KNOWN[k]=true end
 
 local function isLootContainer(obj)
     if not (obj:IsA("Model") or obj:IsA("BasePart")) then return false end
     if obj:GetAttribute("CanSpawnLoot") ~= nil then return true end
     if obj:FindFirstChild("Inventory") then return true end
     local lo = obj.Name:lower()
-    for k in pairs(LOOT_PRIO) do
-        if lo == k:lower() then return true end
-    end
+    if CONTAINER_KNOWN[lo] then return true end
     return false
 end
 
@@ -652,210 +888,27 @@ local function isAlreadyOpened(c)
     for _, nm in ipairs(OPEN_ATTRS) do
         local ch = c:FindFirstChild(nm)
         if ch then
-            if ch:IsA("BoolValue") and ch.Value == true then return true end
-            if ch:IsA("StringValue") and ch.Value ~= "" then return true end
+            if ch:IsA("BoolValue") and ch.Value==true then return true end
+            if ch:IsA("StringValue") and ch.Value~="" then return true end
         end
     end
     return false
 end
 
-local function hasPrompt(c)
-    return c:FindFirstChildWhichIsA("ProximityPrompt", true) ~= nil
-end
-
--- ── State ────────────────────────────────────────────────────────────────
-local L_ESP          = {}
-local OpenedContainers  = setmetatable({}, {__mode="k"})  -- weak-key
-local WatchedContainers = {}
-local AttrConns         = {}
-local PromptConns       = {}
-
--- ── Drawing factory для лута [v21: полностью переписано] ─────────────────
---
--- Визуальная концепция (как в топ-скриптах Project Delta):
---   • Filled circle-dot (цвет по тиру, dotR по тиру)
---   • Тонкое кольцо-контур чёрное (1px)
---   • solid backdrop-прямоугольник (тёмный тир-цвет, opacity ~0.55)
---     с небольшим скруглением эффекта (нет в Drawing, делаем padding)
---   • lblName — название контейнера, жирный шрифт 13px, цвет по тиру
---   • lblDist — дистанция отдельной строкой под названием, 10px, серый
---
-local function mkL()
-    -- dot: заполненный кружок
-    local dot = dCircleFilled()
-
-    -- ring: контурный кружок, чёрный — создаём тонкий контур
-    local ring = safeDraw("Circle")
-    ring.NumSides=20; ring.Filled=false; ring.Thickness=1.2
-    ring.Color=Color3.new(0,0,0); ring.Transparency=0.4; ring.Visible=false
-    table.insert(DRAWN, ring)
-
-    -- backdrop
-    local bd = dSquare(0, true)
-    bd.Color=Color3.new(0,0,0); bd.Transparency=0.45
-
-    -- lblName — название, крупный, по тиру
-    local nLbl = dText(13, 3)
-    nLbl.Center=true; nLbl.Outline=true; nLbl.OutlineColor=Color3.new(0,0,0)
-
-    -- lblDist — дистанция, мелкий, серый
-    local dLbl = dText(10, 2)
-    dLbl.Center=true; dLbl.Outline=true
-    dLbl.OutlineColor=Color3.new(0,0,0)
-    dLbl.Color=Color3.fromRGB(180,180,180)
-
-    return {dot=dot, ring=ring, backdrop=bd, lblName=nLbl, lblDist=dLbl, conns={}}
-end
-
--- ── Core purge ────────────────────────────────────────────────────────────
-local function purgeL(c)
-    local e = L_ESP[c]; if not e then return end   -- guard двойного вызова
-    safeRemove(e.dot); safeRemove(e.ring)
-    safeRemove(e.backdrop); safeRemove(e.lblName); safeRemove(e.lblDist)
-    for _, cc in ipairs(e.conns) do pcall(function() cc:Disconnect() end) end
-    L_ESP[c] = nil
-end
-
--- ── Attribute hooks (идентичны v20, проверены) ───────────────────────────
-local function hookContainerAttrs(c)
-    if WatchedContainers[c] then return end
-    WatchedContainers[c] = true
-    if not AttrConns[c] then AttrConns[c] = {} end
-
-    pcall(function()
-        table.insert(AttrConns[c], c:GetAttributeChangedSignal("CanSpawnLoot"):Connect(function()
-            local ok2, v = pcall(function() return c:GetAttribute("CanSpawnLoot") end)
-            if ok2 and v == false then OpenedContainers[c]=true; purgeL(c) end
-        end))
-    end)
-
-    for _, attr in ipairs(OPEN_ATTRS) do
-        pcall(function()
-            table.insert(AttrConns[c], c:GetAttributeChangedSignal(attr):Connect(function()
-                local ok2, v = pcall(function() return c:GetAttribute(attr) end)
-                if ok2 and v == true then OpenedContainers[c]=true; purgeL(c) end
-            end))
-        end)
-    end
-
-    local inv = c:FindFirstChild("Inventory")
-    if inv then
-        local initializing = true
-        task.delay(2, function() initializing = false end)
-        local function onInvChanged()
-            if initializing then return end
-            if #inv:GetChildren() == 0 then
-                OpenedContainers[c]=true; purgeL(c)
-            end
-        end
-        pcall(function()
-            table.insert(AttrConns[c], inv.ChildAdded:Connect(onInvChanged))
-            table.insert(AttrConns[c], inv.ChildRemoved:Connect(onInvChanged))
-        end)
-    end
-
-    local function watchValChild(v)
-        if v:IsA("BoolValue") then
-            table.insert(AttrConns[c], v.Changed:Connect(function(val)
-                if val == true then OpenedContainers[c]=true; purgeL(c) end
-            end))
-        elseif v:IsA("StringValue") then
-            table.insert(AttrConns[c], v.Changed:Connect(function(val)
-                if val ~= "" then OpenedContainers[c]=true; purgeL(c) end
-            end))
-        end
-    end
-    for _, nm in ipairs(OPEN_ATTRS) do
-        local v = c:FindFirstChild(nm); if v then watchValChild(v) end
-    end
-
-    pcall(function()
-        table.insert(AttrConns[c], c.AncestryChanged:Connect(function()
-            if not c.Parent then
-                task.defer(function() purgeL(c) end)
-            end
-        end))
-    end)
-
-    table.insert(AttrConns[c], c.DescendantAdded:Connect(function(d)
-        if d:IsA("ProximityPrompt") then
-            pcall(function()
-                if not PromptConns[c] then PromptConns[c] = {} end
-                table.insert(PromptConns[c], d.PromptTriggered:Connect(function()
-                    OpenedContainers[c]=true; purgeL(c)
-                end))
-                table.insert(PromptConns[c], d.PromptButtonHoldBegan:Connect(function()
-                    OpenedContainers[c]=true; purgeL(c)
-                end))
-            end)
-        elseif d:IsA("ClickDetector") then
-            pcall(function()
-                if not PromptConns[c] then PromptConns[c] = {} end
-                table.insert(PromptConns[c], d.MouseClick:Connect(function()
-                    OpenedContainers[c]=true; purgeL(c)
-                end))
-            end)
-        else
-            for _, nm in ipairs(OPEN_ATTRS) do
-                if d.Name == nm then watchValChild(d) end
-            end
-        end
-    end))
-
-    table.insert(AttrConns[c], c.DescendantRemoving:Connect(function(d)
-        if d:IsA("ProximityPrompt") then
-            task.delay(0.15, function()
-                if L_ESP[c] and not hasPrompt(c) then
-                    OpenedContainers[c]=true; purgeL(c)
-                end
-            end)
-        end
-    end))
-end
-
-local function hookPrompt(c)
-    if PromptConns[c] and #PromptConns[c] > 0 then return end
-    if not PromptConns[c] then PromptConns[c] = {} end
-
-    local prompt = c:FindFirstChildWhichIsA("ProximityPrompt", true)
-    if prompt then
-        pcall(function()
-            table.insert(PromptConns[c], prompt.PromptTriggered:Connect(function()
-                OpenedContainers[c]=true; purgeL(c)
-            end))
-            table.insert(PromptConns[c], prompt.PromptButtonHoldBegan:Connect(function()
-                OpenedContainers[c]=true; purgeL(c)
-            end))
-        end)
-    end
-
-    local cd = c:FindFirstChildWhichIsA("ClickDetector", true)
-    if cd then
-        pcall(function()
-            table.insert(PromptConns[c], cd.MouseClick:Connect(function()
-                OpenedContainers[c]=true; purgeL(c)
-            end))
-        end)
-    end
-end
-
-local function watchContainer(c)
-    hookContainerAttrs(c)
-    hookPrompt(c)
-end
-
+-- ── addL: зарегистрировать один контейнер ─────────────────────────────────
 local function addL(c)
     if L_ESP[c] then return end
-    if OpenedContainers[c] then return end
+    if LOpenedContainers[c] then return end
     if not isLootContainer(c) then return end
     if c:FindFirstChildOfClass("Humanoid") then return end
     if Players:GetPlayerFromCharacter(c) then return end
-    if isAlreadyOpened(c) then OpenedContainers[c]=true; return end
+    if isAlreadyOpened(c) then LOpenedContainers[c]=true; return end
 
-    local e = mkL(); L_ESP[c] = e
+    L_ESP[c] = mkL()
     watchContainer(c)
 end
 
+-- ── Scan roots ─────────────────────────────────────────────────────────────
 local CONTAINER_SCAN_ROOTS = {
     "Containers","Map","World","Level","Props","Loot",
     "Objects","Interactables","Buildings","Lootables","Items","Static",
@@ -864,7 +917,7 @@ local CONTAINER_SCAN_ROOTS = {
 local function scanFolder(folder, depth)
     if not folder or depth > 4 then return end
     for _, c in ipairs(folder:GetChildren()) do
-        if OpenedContainers[c] then continue end
+        if LOpenedContainers[c] then continue end
         if isLootContainer(c) then
             addL(c)
         elseif c:IsA("Folder") or c:IsA("Model") then
@@ -893,6 +946,7 @@ end
 
 initialScan()
 
+-- Hook DescendantAdded на scan roots
 for _, rootName in ipairs(CONTAINER_SCAN_ROOTS) do
     local folder = Workspace:FindFirstChild(rootName)
     if folder then
@@ -903,6 +957,7 @@ for _, rootName in ipairs(CONTAINER_SCAN_ROOTS) do
         end))
     end
 end
+-- Поздняя репликация папок
 table.insert(CONN, Workspace.ChildAdded:Connect(function(child)
     for _, rootName in ipairs(CONTAINER_SCAN_ROOTS) do
         if child.Name == rootName then
@@ -922,7 +977,7 @@ end))
 -- AIM BUTTON (draggable touch)
 -- ═══════════════════════════════════════════════════════════════════════════
 local Gui = Instance.new("ScreenGui")
-Gui.Name="PD_V21"; Gui.ResetOnSpawn=false; Gui.IgnoreGuiInset=true
+Gui.Name="PD_V20"; Gui.ResetOnSpawn=false; Gui.IgnoreGuiInset=true
 pcall(function() Gui.Parent=CoreGui end)
 table.insert(GUI_OBJ, Gui)
 
@@ -1002,12 +1057,8 @@ table.insert(CONN, RunService.RenderStepped:Connect(function(dt)
     -- ── Advance hue clocks ────────────────────────────────────────────────
     _pHue = (_pHue + dt * CFG.P_RgbSpeed) % 1
     _bHue = (_bHue + dt * CFG.B_RgbSpeed) % 1
-    -- [FIX v21] _sHue движется независимо, стартовая фаза 0.5 (180°)
-    --           При включении/выключении P_RGB_Skel hue не сбрасывается — нет прыжка
-    _sHue = (_sHue + dt * CFG.P_RgbSpeed) % 1
     pRGB  = Color3.fromHSV(_pHue, 1, 1)
     bRGB  = Color3.fromHSV(_bHue, 1, 1)
-    sRGB  = Color3.fromHSV(_sHue, 1, 1)
 
     MINE_PHASE = MINE_PHASE + dt * 3
     local now  = tick()
@@ -1052,17 +1103,19 @@ table.insert(CONN, RunService.RenderStepped:Connect(function(dt)
             end
 
             local ratio = math.clamp(hum.Health/hum.MaxHealth, 0, 1)
-            drawHpBar(o.hpBg, o.hpFill, bp.X + bs.X + 3, bp.Y, bs.Y, ratio, CFG.P_Health)
+            -- [FIX v20] HP bar слева от бокса (barX = bp.X - 6)
+            drawHpBar(o.hpBg, o.hpFill, bp.X - 6, bp.Y, bs.Y, ratio, CFG.P_Health)
 
+            -- Name: одна строка выше бокса
             o.name.Visible = CFG.P_Name
             if CFG.P_Name then
                 o.name.Text     = p.DisplayName
                 o.name.Color    = pCol("P_RGB_Name", CFG.P_NameColor)
                 o.name.Size     = 14
                 o.name.Position = Vector2.new(bp.X+bs.X*0.5, bp.Y-24)
-                o.name.Transparency = 0  -- [FIX v21]
             end
 
+            -- Distance / weapon
             o.dist.Visible = CFG.P_Dist
             if CFG.P_Dist then
                 local wep = char:FindFirstChildOfClass("Tool")
@@ -1073,7 +1126,6 @@ table.insert(CONN, RunService.RenderStepped:Connect(function(dt)
                 o.dist.Color    = pCol("P_RGB_Dist", CFG.P_DistColor)
                 o.dist.Size     = 11
                 o.dist.Position = Vector2.new(bp.X+bs.X*0.5, bp.Y-11)
-                o.dist.Transparency = 0  -- [FIX v21]
             end
 
             o.tracer.Visible = CFG.P_Tracer
@@ -1082,14 +1134,16 @@ table.insert(CONN, RunService.RenderStepped:Connect(function(dt)
                 o.tracer.To    = Vector2.new(bp.X+bs.X*0.5, bp.Y+bs.Y)
                 o.tracer.Color = pCol("P_RGB_Tracer", CFG.P_TracerColor)
                 o.tracer.Thickness = 1
-                o.tracer.Transparency = 0  -- [FIX v21]
             end
 
-            -- [FIX v21] Skeleton — skelCol() = sRGB когда P_RGB_Skel, иначе P_SkelColor
-            --           Transparency явно 0 — ключевой фикс невидимых цветов
+            -- [FIX v20] Skeleton: Color пишется ВСЕГДА, независимо от Visible
+            -- Это устраняет баг некоторых executor-ов, кешируюших Color при Visible=false
+            local skelCol = pCol("P_RGB_Skel", CFG.P_SkelColor)
             local bones = char:FindFirstChild("LowerTorso") and R15 or R6
             for i = 1, SKEL_N do
                 local line = o.skel[i]
+                -- Всегда пишем Color — даже когда Visible=false
+                line.Color = skelCol
                 if CFG.P_Skeleton and bones[i] then
                     local pa = FindPartDeep(char, bones[i][1])
                     local pb = FindPartDeep(char, bones[i][2])
@@ -1098,13 +1152,17 @@ table.insert(CONN, RunService.RenderStepped:Connect(function(dt)
                         local sb,vb = w2s(pb.Position)
                         if va and vb then
                             line.From=sa; line.To=sb
-                            line.Color=skelCol()
-                            line.Transparency=0  -- [FIX v21] ключевое
-                            line.Thickness=1.2
+                            line.Thickness=1
                             line.Visible=true
-                        else line.Visible=false end
-                    else line.Visible=false end
-                else line.Visible=false end
+                        else
+                            line.Visible=false
+                        end
+                    else
+                        line.Visible=false
+                    end
+                else
+                    line.Visible=false
+                end
             end
 
             drawn = true
@@ -1141,12 +1199,13 @@ table.insert(CONN, RunService.RenderStepped:Connect(function(dt)
             o.fill.Visible = CFG.B_Fill
             if CFG.B_Fill then
                 o.fill.Position=bp; o.fill.Size=bs
-                o.fill.Color = CFG.B_RGB_Fill and bRGB or data.color
+                -- [FIX v20] B_FillColor теперь корректно читается
+                o.fill.Color = CFG.B_RGB_Fill and bRGB or CFG.B_FillColor
                 o.fill.Transparency=0.84
             end
 
             local ratio = math.clamp(hum.Health/hum.MaxHealth, 0, 1)
-            drawHpBar(o.hpBg, o.hpFill, bp.X + bs.X + 3, bp.Y, bs.Y, ratio, CFG.B_Health)
+            drawHpBar(o.hpBg, o.hpFill, bp.X - 6, bp.Y, bs.Y, ratio, CFG.B_Health)
 
             o.name.Visible = CFG.B_Name
             if CFG.B_Name then
@@ -1157,7 +1216,6 @@ table.insert(CONN, RunService.RenderStepped:Connect(function(dt)
                 o.name.Color    = bCol("B_RGB_Name", CFG.B_NameColor)
                 o.name.Size     = 13
                 o.name.Position = Vector2.new(bp.X+bs.X*0.5, bp.Y-22)
-                o.name.Transparency = 0  -- [FIX v21]
             end
 
             o.info.Visible = CFG.B_Dist
@@ -1166,7 +1224,6 @@ table.insert(CONN, RunService.RenderStepped:Connect(function(dt)
                 o.info.Color    = bCol("B_RGB_Dist", CFG.B_DistColor)
                 o.info.Size     = 10
                 o.info.Position = Vector2.new(bp.X+bs.X*0.5, bp.Y-10)
-                o.info.Transparency = 0  -- [FIX v21]
             end
 
             o.tracer.Visible = CFG.B_Tracer
@@ -1175,7 +1232,6 @@ table.insert(CONN, RunService.RenderStepped:Connect(function(dt)
                 o.tracer.To    = Vector2.new(bp.X+bs.X*0.5, bp.Y+bs.Y)
                 o.tracer.Color = bCol("B_RGB_Tracer", CFG.B_TracerColor)
                 o.tracer.Thickness=1
-                o.tracer.Transparency=0  -- [FIX v21]
             end
 
             drawn = true
@@ -1206,18 +1262,16 @@ table.insert(CONN, RunService.RenderStepped:Connect(function(dt)
 
                 e.circle.Visible=true; e.circle.Position=sp; e.circle.Radius=radius
                 e.circle.Color=mCol; e.circle.Thickness=1+pulse*1.5
-                e.circle.Transparency=0  -- [FIX v21]
                 local cr=6
                 e.cross1.Visible=true
                 e.cross1.From=sp+Vector2.new(-cr,-cr); e.cross1.To=sp+Vector2.new(cr,cr)
-                e.cross1.Color=Color3.fromRGB(255,60,60); e.cross1.Transparency=0
+                e.cross1.Color=Color3.fromRGB(255,60,60)
                 e.cross2.Visible=true
                 e.cross2.From=sp+Vector2.new(cr,-cr);  e.cross2.To=sp+Vector2.new(-cr,cr)
-                e.cross2.Color=Color3.fromRGB(255,60,60); e.cross2.Transparency=0
+                e.cross2.Color=Color3.fromRGB(255,60,60)
                 e.lbl.Visible=true
                 e.lbl.Text="[!] MINE  "..math.floor(md).."m"
                 e.lbl.Position=sp+Vector2.new(0,radius+8); e.lbl.Color=mCol
-                e.lbl.Transparency=0  -- [FIX v21]
                 drawn=true
             until true
             if not drawn then hideAllM(e) end
@@ -1227,17 +1281,10 @@ table.insert(CONN, RunService.RenderStepped:Connect(function(dt)
     end
 
     -- ══ LOOT ════════════════════════════════════════════════════════════
-    -- [v21] render loop — полностью переписан.
-    --       purgeL() удаляет запись асинхронно из сигналов.
-    --       Здесь только рисуем то, что живо в L_ESP.
-    --
-    -- Визуал:
-    --   dot  — заполненный кружок цвета тира (dotR по тиру)
-    --   ring — чёрный контур-кружок
-    --   backdrop — solid тёмный прямоугольник (opacity по дистанции)
-    --   lblName  — "Название" цветом тира (13px)
-    --   lblDist  — "000m" серый (10px) на строку ниже
-    --
+    -- [v20] Визуальный стиль: цветная полоска-акцент + тёмный фон + чистый текст
+    -- Нет иконок (★▲+·), нет badge-ов — только имя + дистанция
+    cleanLWatched()
+
     if CFG.LootESP then
         for c, e in pairs(L_ESP) do
             local drawn = false
@@ -1248,73 +1295,80 @@ table.insert(CONN, RunService.RenderStepped:Connect(function(dt)
                 local ld = (pp.Position - rp.Position).Magnitude
                 if ld > CFG.L_RenderDist then break end
 
-                -- рендер-точка — чуть выше центра контейнера
-                local sp, onScr = w2s(pp.Position + Vector3.new(0, 1.4, 0))
+                local sp, onScr = w2s(pp.Position + Vector3.new(0,1.4,0))
                 if not onScr then break end
 
-                local dn   = c:GetAttribute("DisplayName") or c.Name
-                local prio = lootPrio(dn)
-                local col  = lootColor(prio)
-                local bdCol= lootBdColor(prio)
+                -- Имя: DisplayName или Name, без символов
+                local dn = c:GetAttribute("DisplayName") or c.Name
+                -- Категория и цвет
+                local cat = lootCategory(dn)
+                local col = CAT_COLOR[cat]
 
-                -- fade: вблизи opacity=1, у границы opacity~0.4
-                local t    = math.clamp(ld / CFG.L_RenderDist, 0, 1)
-                local fade = math.max(0.35, 1 - t * 0.65)
+                -- Fade: near=bright, far=dim
+                local t     = math.clamp(ld / CFG.L_RenderDist, 0, 1)
+                local fade  = 1 - t * 0.60   -- [1.0 … 0.40]
+                local trans = 1 - fade        -- Drawing.Transparency: 0=opaque
 
-                -- dotR по тиру: 5=RARE, 4=MIL, 3=MED, rest=3
-                local dotR = prio >= 5 and 5 or prio >= 4 and 4 or 3
-
-                -- dot
+                -- ── Dot: маленькая точка ─────────────────────────────────
+                local dotR = (cat=="rare") and 5 or (cat=="mil") and 4 or 3
+                e.dot.Visible      = true
                 e.dot.Position     = sp
                 e.dot.Radius       = dotR
                 e.dot.Color        = col
-                e.dot.Transparency = 1 - fade  -- вблизи=0, вдали~0.65
-                e.dot.Visible      = true
+                e.dot.Transparency = trans
 
-                -- ring (чёрный контур)
-                e.ring.Position     = sp
-                e.ring.Radius       = dotR + 2
-                e.ring.Color        = Color3.new(0,0,0)
-                e.ring.Transparency = math.min(0.85, (1-fade)+0.35)
-                e.ring.Visible      = true
+                -- ── Текстовый блок: backdrop + accent + name + dist ──────
+                -- Раскладка:
+                --   [ accent(2px) | name        ]
+                --                   dist (серый)
+                -- accent прилегает к левому краю backdrop
+                local nameStr = dn
+                local distStr = math.floor(ld).."m"
 
-                -- текст
-                local distTxt = math.floor(ld) .. "m"
-                -- ширина строки названия (approximate): ~6.2px на символ для size 13
-                local nameW   = #dn * 6.2
-                local distW   = #distTxt * 5.8
-                local maxW    = math.max(nameW, distW)
-                local padX    = 7
-                local padY    = 3
-                -- backdrop: 2 строки (name + dist) = ~28px высота
-                local bdH     = 28
-                local bdW     = maxW + padX * 2
-                local lblY    = sp.Y + dotR + 5
+                local charW   = 6.2
+                local nameW   = #nameStr * charW
+                local distW   = #distStr * 5.6
+                local lblW    = math.max(nameW, distW)
+                local padX, padY = 7, 3
+                local accentW = 2
+                local blockW  = accentW + 4 + lblW + padX
+                local blockH  = 28   -- name(13) + dist(11) + gap
+
+                local bx = sp.X - blockW * 0.5
+                local by = sp.Y + dotR + 5
 
                 -- backdrop
-                e.backdrop.Position     = Vector2.new(sp.X - bdW*0.5, lblY)
-                e.backdrop.Size         = Vector2.new(bdW, bdH)
-                e.backdrop.Color        = bdCol
-                e.backdrop.Transparency = math.max(0.35, 1 - fade * 0.6)
                 e.backdrop.Visible      = true
+                e.backdrop.Position     = Vector2.new(bx, by)
+                e.backdrop.Size         = Vector2.new(blockW, blockH)
+                e.backdrop.Color        = Color3.new(0,0,0)
+                e.backdrop.Transparency = math.min(0.95, trans + 0.35)
 
-                -- lblName — строка 1
-                e.lblName.Text          = dn
-                e.lblName.Color         = col
-                e.lblName.Size          = 13
-                e.lblName.Position      = Vector2.new(sp.X, lblY + padY + 1)
-                e.lblName.Transparency  = math.max(0, 1 - fade)
-                e.lblName.Center        = true
-                e.lblName.Visible       = true
+                -- accent полоска (2px, левый край backdrop)
+                e.accent.Visible      = true
+                e.accent.Position     = Vector2.new(bx, by)
+                e.accent.Size         = Vector2.new(accentW, blockH)
+                e.accent.Color        = col
+                e.accent.Transparency = trans
 
-                -- lblDist — строка 2 (на 14px ниже)
-                e.lblDist.Text          = distTxt
-                e.lblDist.Color         = Color3.fromRGB(190,190,190)
-                e.lblDist.Size          = 10
-                e.lblDist.Position      = Vector2.new(sp.X, lblY + padY + 15)
-                e.lblDist.Transparency  = math.max(0, 1 - fade + 0.1)
-                e.lblDist.Center        = true
-                e.lblDist.Visible       = true
+                -- name
+                local txtX = bx + accentW + 5
+                e.lblName.Visible      = true
+                e.lblName.Text         = nameStr
+                e.lblName.Color        = col
+                e.lblName.Size         = 13
+                e.lblName.Center       = false
+                e.lblName.Position     = Vector2.new(txtX, by + padY)
+                e.lblName.Transparency = trans
+
+                -- dist (серый, меньше)
+                e.lblDist.Visible      = true
+                e.lblDist.Text         = distStr
+                e.lblDist.Color        = Color3.fromRGB(175,175,175)
+                e.lblDist.Size         = 11
+                e.lblDist.Center       = false
+                e.lblDist.Position     = Vector2.new(txtX, by + padY + 14)
+                e.lblDist.Transparency = math.min(1, trans + 0.15)
 
                 drawn = true
             until true
@@ -1382,10 +1436,10 @@ local ok, Rayfield = pcall(function()
     return loadstring(game:HttpGet("https://sirius.menu/rayfield"))()
 end)
 if not ok or not Rayfield then
-    warn("[PD v21] Rayfield unavailable"); Rayfield=nil
+    warn("[PD v20] Rayfield unavailable"); Rayfield=nil
 end
-_G.PD_Rayfield21 = Rayfield
-_G.PD_Rayfield   = _G.PD_Rayfield21
+_G.PD_Rayfield20 = Rayfield
+_G.PD_Rayfield   = _G.PD_Rayfield20
 
 if Rayfield then
     local function hookRayfieldGui(g)
@@ -1412,9 +1466,9 @@ if Rayfield then
     end
 
     local W=Rayfield:CreateWindow({
-        Name="Project Delta v21", LoadingTitle="olliE's bench",
-        LoadingSubtitle="v21 · Skel Fix · Loot Rewrite · HP Fixed",
-        ConfigurationSaving={Enabled=true,FolderName="PD_V21",FileName="cfg"},
+        Name="Project Delta v20", LoadingTitle="olliE's bench",
+        LoadingSubtitle="Unified · Mobile · RGB Split · Loot v20",
+        ConfigurationSaving={Enabled=true,FolderName="PD_V20",FileName="cfg"},
         Discord={Enabled=false}, KeySystem=false,
     })
     local CT  = W:CreateTab("Combat",  4483362458)
@@ -1483,7 +1537,6 @@ if Rayfield then
         Flag="P_RgbSpeed", Callback=function(v) CFG.P_RgbSpeed=v end})
     RGB:CreateToggle({Name="Box",      CurrentValue=false, Flag="P_RGB_Box",    Callback=function(v) CFG.P_RGB_Box=v    end})
     RGB:CreateToggle({Name="Fill",     CurrentValue=false, Flag="P_RGB_Fill",   Callback=function(v) CFG.P_RGB_Fill=v   end})
-    -- [FIX v21] Skeleton RGB — _sHue независимый, 180° фазовый сдвиг
     RGB:CreateToggle({Name="Skeleton", CurrentValue=false, Flag="P_RGB_Skel",   Callback=function(v) CFG.P_RGB_Skel=v   end})
     RGB:CreateToggle({Name="Nickname", CurrentValue=false, Flag="P_RGB_Name",   Callback=function(v) CFG.P_RGB_Name=v   end})
     RGB:CreateToggle({Name="Distance", CurrentValue=false, Flag="P_RGB_Dist",   Callback=function(v) CFG.P_RGB_Dist=v   end})
@@ -1536,12 +1589,12 @@ if Rayfield then
         Callback=function(v) CFG.StaffProtection=v end})
 
     Rayfield:Notify({
-        Title="Project Delta v21",
-        Content="Skel RGB fixed · Loot ESP rebuilt · HP bar fixed",
+        Title="Project Delta v20",
+        Content="Loot rebuild · Skeleton fix · HP bar left · No icons",
         Duration=5,
     })
 end
 
 table.insert(CONN, LP.OnTeleport:Connect(function()
-    pcall(function() getgenv().PD_V21_DESTROY() end)
+    pcall(function() getgenv().PD_V20_DESTROY() end)
 end))
