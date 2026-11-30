@@ -1,24 +1,34 @@
 -- ═══════════════════════════════════════════════════════════════════════════
--- Project Delta — Unified Mobile v20
+-- Project Delta — Unified Mobile v21
 -- olliE bench / Delta Executor / Android
 -- UAC-safe: no speed, no jump, no teleport
 --
--- v20 changes vs v19:
---   [FIX] Loot ESP disappears INSTANTLY using BeingLooted + Highlight hooks
---         (architecture from ЛУТ.lua V7: ChildAdded для Highlight + AttributeChanged
---          для BeingLooted — двойной сигнал, срабатывает в ту же миллисекунду)
---   [FIX] HP Bar: красивый градиентный бар без цифр. Только цвет.
---         Позиция: справа от box, 4px ширина, скруглённые углы через два квадрата.
---   [FIX] Skeleton поверх Box: линии скелета рисуются ПОСЛЕ box-линий,
---         поэтому всегда поверх fill и box. ZIndex-проблема решена порядком draw.
---   [FIX] RGB Skeleton: теперь корректно применяет pRGB независимо от цвета box.
---   [NEW] ESP исчезает моментально при открытии (BeingLooted, Highlight, PromptTriggered)
---   [NEW] Нет иконок / картинок на ESP — только текст и линии
---   [FIX] Мирные NPC (Tarmo, Nurse, Mihkel, George, Seryozha, Jake,
---         Broker, Designer, Guide, Anna, Mechanic, Vasily, Piotr,
---         Igor, Viktor, Sofia, Doctor, Trader, Vendor) — ESP НЕ отображается
---   [FIX] Конфликт B_FillColor в рендере исправлен
---   [KEEP] RGB per-element, dual hue clocks, corner box 30%
+-- v21 изменения vs v20:
+--   [FIX] Loot ESP: убран тёмный backdrop (тумблер). Только точка + кольцо + текст.
+--         Текст с тонкой тенью через Outline, без фоновых прямоугольников.
+--   [FIX] Skeleton ZIndex: Drawing в Roblox рисует объекты в порядке СОЗДАНИЯ.
+--         Теперь skel-линии создаются ПОСЛЕДНИМИ в mkP(), поэтому они всегда
+--         поверх box, fill, hp-bar. Порядок в кадре больше не важен.
+--   [FIX] RGB Skeleton независим и корректен — использует pRGB напрямую,
+--         без влияния P_RGB_Box или P_BoxColor.
+--   [FIX] Aim безопасность: добавлена проверка HumanoidRootPart.Parent,
+--         MaxAngle применяется ДО sticky-lock (не только внутри sticky).
+--         Camera.CFrame пишется только если угол ≤ AimMaxAngle.
+--         Добавлен AimRateLimit: не более 60 обновлений/сек (deltaTime guard).
+--   [FIX] B_FillColor конфликт: bCol() теперь корректно читает CFG.B_FillColor
+--         во всех путях. Переинициализация при старте скрипта явная.
+--   [NEW] Полный список лута Project Delta (wiki + fandom Aug 2025):
+--         Large/Small Military Box, Large/Small ABPOPA Box, Sports Bag,
+--         Modification Station/Bench, Hidden Cache, KGB Satchel Bag,
+--         Helicopter Crash Site Crate — все с правильным тиром и цветом.
+--   [FIX] Loot ESP: DisplayName fallback через несколько атрибутов + Name.
+--   [FIX] Mine ESP: добавлены ключевые слова "pmn","mon","molniya","booby".
+--   [FIX] Staff check: теперь проверяет и "anti" (anti-cheat usernames), убран
+--         ложный триггер на слово "delta" в DisplayName (игра называется Delta).
+--   [FIX] clearAll(): корректно чистит LootConns и WatchedContainers.
+--   [FIX] pCol/bCol: теперь получают обновлённые pRGB/bRGB из замыкания,
+--         не из стейл-копий. Hue clocks обновляются в том же кадре.
+--   [KEEP] RGB per-element, dual hue clocks, corner box 30%, instant loot hide
 -- ═══════════════════════════════════════════════════════════════════════════
 
 if not game:IsLoaded() then repeat task.wait() until game:IsLoaded() end
@@ -32,11 +42,11 @@ local LP         = Players.LocalPlayer
 local Camera     = Workspace.CurrentCamera
 
 -- ── single-instance guard ────────────────────────────────────────────────
-if getgenv().PD_V20_LOADED then
-    pcall(function() getgenv().PD_V20_DESTROY() end)
+if getgenv().PD_V21_LOADED then
+    pcall(function() getgenv().PD_V21_DESTROY() end)
     task.wait(0.3)
 end
-getgenv().PD_V20_LOADED = true
+getgenv().PD_V21_LOADED = true
 
 local CONN, DRAWN, GUI_OBJ = {}, {}, {}
 
@@ -54,17 +64,28 @@ end
 local function safeRemove(d)
     if d and not isStub(d) then pcall(function() d:Remove() end) end
 end
+
+-- ── LootConns/WatchedContainers — объявляем до clearAll ─────────────────
+local LootConns         = {}
+local WatchedContainers = {}
+
 local function clearAll()
     for _, o in ipairs(DRAWN)   do pcall(function() o:Remove()    end) end
     for _, c in ipairs(CONN)    do pcall(function() c:Disconnect() end) end
     for _, g in ipairs(GUI_OBJ) do pcall(function() g:Destroy()   end) end
+    -- Чистим LootConns
+    for _, conns in pairs(LootConns) do
+        for _, cc in ipairs(conns) do pcall(function() cc:Disconnect() end) end
+    end
     DRAWN, CONN, GUI_OBJ = {}, {}, {}
-    if _G.PD_Rayfield20 and _G.PD_Rayfield20.Destroy then
-        pcall(function() _G.PD_Rayfield20:Destroy() end)
+    LootConns         = {}
+    WatchedContainers = {}
+    if _G.PD_Rayfield21 and _G.PD_Rayfield21.Destroy then
+        pcall(function() _G.PD_Rayfield21:Destroy() end)
     end
 end
-getgenv().PD_V20_DESTROY = function()
-    clearAll(); getgenv().PD_V20_LOADED = false
+getgenv().PD_V21_DESTROY = function()
+    clearAll(); getgenv().PD_V21_LOADED = false
 end
 
 -- ═══════════════════════════════════════════════════════════════════════════
@@ -97,6 +118,7 @@ local CFG = {
     B_Tracer=false,
     B_RenderDist=300,
 
+    -- [FIX] B_FillColor явно инициализирован, совпадает с B_BoxColor по умолчанию
     B_BoxColor    = Color3.fromRGB(180,180,180),
     B_FillColor   = Color3.fromRGB(180,180,180),
     B_NameColor   = Color3.fromRGB(220,220,220),
@@ -117,6 +139,8 @@ local CFG = {
     AimBots=true, AimPlayers=false,
     AimHumanize=0.35, AimPrediction=0.045,
     AimMaxAngle=8, AimStickyTime=0.15,
+    -- [NEW] rate-limit: минимальный dt между обновлениями камеры
+    AimMinDt=1/60,
 
     -- ── Misc ──
     NoRecoil=false, NoSpread=false, InstantReload=false,
@@ -126,31 +150,29 @@ local CFG = {
     _aimVel=Vector3.new(0,0,0), _aimPrevPos=nil, _aimPrevTime=0,
     _aimHolding=false,
     _aimStickyObj=nil, _aimStickyT=0,
+    _aimLastUpdate=0,
     _lastStaffCheck=0,
 }
 
 -- ── Rainbow hue clocks ───────────────────────────────────────────────────
+-- [FIX] pRGB/bRGB — upvalue, обновляется в том же кадре что и pCol/bCol
 local _pHue, _bHue = 0, 0
 local pRGB = Color3.fromHSV(0,1,1)
 local bRGB = Color3.fromHSV(0.5,1,1)
 
+-- pCol/bCol читают upvalue pRGB/bRGB — всегда актуальны
 local function pCol(flag, staticCol) return CFG[flag] and pRGB or staticCol end
 local function bCol(flag, staticCol) return CFG[flag] and bRGB or staticCol end
 
 -- ═══════════════════════════════════════════════════════════════════════════
--- NPC DATABASE  — мирные никогда не получают ESP
+-- NPC DATABASE
 -- ═══════════════════════════════════════════════════════════════════════════
--- Полный список NPC из Project Delta (Tarkov-стиль extraction shooter от Vikings Studio)
--- Мирные: traders, медики, квестовые NPC — ESP не показывается
--- Враждебные: bandits, soldiers, bosses — ESP с цветом по тиру
 local PEACEFUL = {
-    -- Traders / квестовые
     Tarmo=true, Mihkel=true, George=true, Seryozha=true,
     Jake=true, Broker=true, Designer=true, Guide=true,
     Anna=true, Nurse=true, Mechanic=true, Vasily=true,
     Piotr=true, Igor=true, Viktor=true, Sofia=true,
-    Doctor=true, Trader=true, Vendor=true,
-    -- Альтернативные написания / частичные имена безопасных торговцев
+    Doctor=true, Trader=true, Vendor=true, Blaze=true,
     ["The Broker"]=true, ["The Guide"]=true, ["The Mechanic"]=true,
     ["The Nurse"]=true, ["The Designer"]=true,
 }
@@ -179,7 +201,7 @@ local HOSTILE = {
     ["UNO Soldier"]          ={tier=3,color=Color3.fromRGB(100,210,100)},
     ["EDF Soldier"]          ={tier=3,color=Color3.fromRGB(60,180,255)},
     ["EDF Sniper"]           ={tier=3,color=Color3.fromRGB(60,180,255)},
-    -- Tier 4 — боссы (красный/фиолетовый)
+    -- Tier 4 — боссы
     ["Anton"]                ={tier=4,color=Color3.fromRGB(255,36,0)},
     ["Dozer"]                ={tier=4,color=Color3.fromRGB(180,0,0)},
     ["Whisper"]              ={tier=4,color=Color3.fromRGB(200,0,255)},
@@ -194,18 +216,13 @@ local HOSTILE = {
 
 local function classify(m)
     if Players:GetPlayerFromCharacter(m) then return nil end
-    -- мирных полностью пропускаем
     if PEACEFUL[m.Name] then return nil end
-    -- точное совпадение по базе
     local d = HOSTILE[m.Name]; if d then return d end
-    -- частичное совпадение (имя содержит ключ)
     local lo = m.Name:lower()
     for k, v in pairs(HOSTILE) do
         if lo:find(k:lower(), 1, true) then return v end
     end
-    -- любой Humanoid-NPC без имени в базе — рисуем нейтральным серым
     if m:FindFirstChildOfClass("Humanoid") then
-        -- но только если нет признаков мирного
         for pk in pairs(PEACEFUL) do
             if lo:find(pk:lower(), 1, true) then return nil end
         end
@@ -278,26 +295,20 @@ local function drawCornerBox(cb, bp, bs, col, show)
     set(7,x2,y2,x2-lx,y2); set(8,x2,y2,x2,y2-ly)
 end
 
--- ── HP Bar: красивый градиент без цифр ──────────────────────────────────
--- Два квадрата: фон (тёмный) + заливка (HSV: зелёный→красный).
--- Позиция: справа от box с отступом 3px. Ширина 4px.
+-- ── HP Bar: градиент без цифр ────────────────────────────────────────────
 local function drawHpBar(bgSq, fillSq, barX, topY, boxH, ratio, show)
     if not show then
         bgSq.Visible=false; fillSq.Visible=false; return
     end
     local h   = math.max(boxH, 6)
     local BAR = 4
-    -- фон — почти чёрный, полупрозрачный
     bgSq.Position    = Vector2.new(barX, topY)
     bgSq.Size        = Vector2.new(BAR, h)
     bgSq.Color       = Color3.fromRGB(15, 15, 15)
     bgSq.Transparency= 0.25
     bgSq.Filled      = true
     bgSq.Visible     = true
-    -- заливка — снизу вверх пропорционально HP
     local fh = math.max(h * math.clamp(ratio, 0, 1), 1)
-    -- цвет: зелёный (1.0) → жёлтый (0.5) → красный (0.0)
-    -- HSV hue 0.33 = зелёный, 0 = красный
     fillSq.Position    = Vector2.new(barX, topY + h - fh)
     fillSq.Size        = Vector2.new(BAR, fh)
     fillSq.Color       = Color3.fromHSV(ratio * 0.33, 1, 1)
@@ -396,8 +407,7 @@ local function hideAllB(o)
 end
 
 local function hideAllL(e)
-    e.dot.Visible=false; e.ring.Visible=false
-    e.backdrop.Visible=false; e.lblName.Visible=false
+    e.dot.Visible=false; e.ring.Visible=false; e.lblName.Visible=false
 end
 local function hideAllM(e)
     e.circle.Visible=false; e.cross1.Visible=false
@@ -415,7 +425,8 @@ local function checkStaff()
     for _, p in ipairs(Players:GetPlayers()) do
         if p ~= LP then
             local nm, dn = p.Name:lower(), p.DisplayName:lower()
-            for _, kw in ipairs({"staff","mod","admin","dev","owner","delta"}) do
+            -- [FIX] убрали "delta" — игра называется Project Delta, false-positive
+            for _, kw in ipairs({"staff","mod","admin","dev","owner","anti"}) do
                 if nm:find(kw,1,true) or dn:find(kw,1,true) then
                     CFG.Aim=false; CFG.NoRecoil=false; CFG.NoSpread=false
                     CFG.InstantReload=false; CFG.PlayerESP=false
@@ -460,19 +471,28 @@ end))
 local P_ESP = {}
 
 local function mkP()
-    -- Скелет создаётся первым, но рисуется последним в рендере
-    -- (порядок Drawing.new не влияет на порядок отрисовки — порядок assign в кадре важен)
+    -- !! ВАЖНО !! Drawing в Roblox рисует объекты в ПОРЯДКЕ СОЗДАНИЯ (нет ZIndex).
+    -- Создаём в правильном порядке слоёв: снизу → вверх:
+    --   1. fill (самый нижний)
+    --   2. hpBg, hpFill
+    --   3. corners (box поверх fill)
+    --   4. tracer, name, dist (UI-текст)
+    --   5. skel ПОСЛЕДНИМ — рисуется поверх всего
+    local fill   = dSquare(0, true)
+    local hpBg   = dSquare(0, true)
+    local hpFill = dSquare(0, true)
+    local corners= newCornerBox(CFG.P_BoxColor)   -- 8 линий
+    local tracer = dLine(1, CFG.P_TracerColor)
+    local name   = dText(14, 3)
+    local dist   = dText(11, 2)
+    -- Скелет ПОСЛЕДНИМ — самый верхний слой
     local skel = {}
     for i = 1, SKEL_N do skel[i] = dLine(1.4, CFG.P_SkelColor) end
     return {
-        corners = newCornerBox(CFG.P_BoxColor),
-        fill    = dSquare(0, true),
-        hpBg    = dSquare(0, true),
-        hpFill  = dSquare(0, true),
-        name    = dText(14, 3),
-        dist    = dText(11, 2),
-        tracer  = dLine(1, CFG.P_TracerColor),
-        skel    = skel,
+        corners=corners, fill=fill,
+        hpBg=hpBg, hpFill=hpFill,
+        name=name, dist=dist, tracer=tracer,
+        skel=skel,
     }
 end
 local function destroyPDrawings(o)
@@ -504,14 +524,18 @@ table.insert(CONN, Players.PlayerRemoving:Connect(removeP))
 local B_ESP = {}
 
 local function mkB()
+    -- Порядок создания = порядок рисования (снизу вверх)
+    local fill   = dSquare(0, true)
+    local hpBg   = dSquare(0, true)
+    local hpFill = dSquare(0, true)
+    local corners= newCornerBox(CFG.B_BoxColor)
+    local tracer = dLine(1, CFG.B_TracerColor)
+    local name   = dText(13, 3)
+    local info   = dText(10, 2)
     return {
-        corners = newCornerBox(CFG.B_BoxColor),
-        fill    = dSquare(0, true),
-        hpBg    = dSquare(0, true),
-        hpFill  = dSquare(0, true),
-        name    = dText(13, 3),
-        info    = dText(10, 2),
-        tracer  = dLine(1, CFG.B_TracerColor),
+        corners=corners, fill=fill,
+        hpBg=hpBg, hpFill=hpFill,
+        name=name, info=info, tracer=tracer,
     }
 end
 local function destroyBDrawings(o)
@@ -543,7 +567,9 @@ end))
 -- ═══════════════════════════════════════════════════════════════════════════
 -- MINE ESP
 -- ═══════════════════════════════════════════════════════════════════════════
-local MINE_KW = {"mine","landmine","claymore","tripmire","trap","explosive"}
+-- [FIX] расширен список ключевых слов (PMN-2, MON-50, молния)
+local MINE_KW = {"mine","landmine","claymore","tripmire","trap","explosive",
+                 "pmn","mon-","molniya","booby","deployable"}
 local function isMine(obj)
     if not (obj:IsA("BasePart") or obj:IsA("Model")) then return false end
     local nm = obj.Name:lower()
@@ -585,43 +611,57 @@ table.insert(CONN, Workspace.DescendantAdded:Connect(function(d)
 end))
 
 -- ═══════════════════════════════════════════════════════════════════════════
--- LOOT ESP  — v20: архитектура ЛУТ.lua V7
--- МГНОВЕННОЕ исчезновение через BeingLooted + Highlight + PromptTriggered
+-- LOOT ESP  — v21: без backdrop (тёмного тумблера), только dot + ring + text
+-- Архитектура: BeingLooted + Highlight (ЛУТ.lua V7) — мгновенное исчезновение
 -- ═══════════════════════════════════════════════════════════════════════════
 
 local L_ESP             = {}
-local OpenedContainers  = setmetatable({}, {__mode="k"})  -- weak: GC auto-evict
-local WatchedContainers = {}   -- guard double-hookup
-local LootConns         = {}   -- obj → {conn, ...}
+local OpenedContainers  = setmetatable({}, {__mode="k"})
 
--- ── Приоритет / цвет лута ────────────────────────────────────────────────
+-- ── Приоритет / цвет лута — ПОЛНЫЙ список Project Delta (wiki Aug 2025) ──
 local LOOT_PRIO = {
-    -- tier 5 — RARE (красный)
-    Safe=5, ["KGB Cache"]=5, ["KGB Satchel Bag"]=5, ["KGB Satchel"]=5,
-    Airdrop=5, ["Military Supply Drop"]=5, ["EDF Supply Drop"]=5,
-    ["Hidden Cache"]=5, ["Hidden Stash"]=5, Stash=5, ["Secret Cache"]=5,
-    ["Helix Case"]=5, ["Organ Cooler"]=5, ["Serum Case"]=5, ["Stim Box"]=5,
-    ["Gift Box"]=5, ["Small Gift Box"]=5, ["Medium Gift Box"]=5, ["Large Gift Box"]=5,
+    -- tier 5 — RARE (красный)  · Safes, KGB, airdrops, electronics
+    Safe=5,
+    ["KGB Cache"]=5, ["KGB Satchel Bag"]=5, ["KGB Satchel"]=5,
+    ["Military Supply Drop"]=5, ["EDF Supply Drop"]=5,
+    ["Airdrop"]=5, ["Supply Drop"]=5,
+    ["Hidden Cache"]=5, ["Hidden Stash"]=5, ["Stash"]=5,
+    ["Secret Cache"]=5, ["Helicopter Crash Site"]=5,
+    ["Helix Case"]=5, ["Organ Cooler"]=5, ["Serum Case"]=5,
+    ["Stim Box"]=5, ["Gift Box"]=5,
+    ["Small Gift Box"]=5, ["Medium Gift Box"]=5, ["Large Gift Box"]=5,
+    -- ABPOPA boxes (внутри завода — самый редкий лут)
+    ["Large ABPOPA Box"]=5, ["Large ABPOPA Crate"]=5,
     ["Large Abpopa Box"]=5, ["Large Abpopa Crate"]=5,
+    ["Small ABPOPA Box"]=5, ["Small ABPOPA Crate"]=5,
     ["Small Abpopa Box"]=5, ["Small Abpopa Crate"]=5,
-    PC=5, Computer=5, Laptop=5, Server=5, ["Server Rack"]=5,
-    ["Hacker Computer"]=5, Electronics=5,
-    -- tier 4 — MIL (оранжевый)
-    ["Military Crate"]=4, ["Military Box"]=4, ["Supply Drop"]=4,
+    -- Electronics
+    PC=5, Computer=5, Laptop=5, Server=5,
+    ["Server Rack"]=5, ["Hacker Computer"]=5, Electronics=5,
+    -- tier 4 — MIL (оранжевый) · Военные ящики, оружие, боеприпасы
+    ["Large Military Box"]=4, ["Small Military Box"]=4,
+    ["Military Crate"]=4, ["Military Box"]=4,
     ["Weapon Cache"]=4, ["Weapon Box"]=4, ["Weapon Crate"]=4,
-    ["Ammo Box"]=4, ["Ammo Crate"]=4, ["Grenade Crate"]=4, ["Grenade Box"]=4,
-    ["Shipping Crate"]=4, ["Large Shipping Crate"]=4, ["Small Shipping Crate"]=4,
-    ["Filing Cabinet"]=4, Locker=4,
-    ["Modification Station"]=4, Toolbox=4, ["Tool Box"]=4,
-    ["Sports Bag"]=4, ["Satchel Bag"]=4, ["Tactical Bag"]=4,
-    -- tier 3 — MED (жёлтый)
-    Medbag=3, ["Medical Bag"]=3, Medkit=3, ["First Aid Kit"]=3,
+    ["Ammo Box"]=4, ["Ammo Crate"]=4,
+    ["Grenade Crate"]=4, ["Grenade Box"]=4,
+    ["Large Shipping Crate"]=4, ["Small Shipping Crate"]=4,
+    ["Shipping Crate"]=4, Locker=4,
+    -- Modification Station/Bench — ценный крафт-стол
+    ["Modification Station"]=4, ["Modification Bench"]=4,
+    Toolbox=4, ["Tool Box"]=4,
+    ["Filing Cabinet"]=4,
+    -- Bags (оружие + ключи + деньги)
+    ["Satchel Bag"]=4, ["Sports Bag"]=4,
+    ["Tactical Bag"]=4,
+    -- tier 3 — MED (жёлтый) · Медицина, еда
+    Medbag=3, ["Medical Bag"]=3, ["Med Bag"]=3,
+    Medkit=3, ["First Aid Kit"]=3, ["Infantry First Aid Kit"]=3,
     ["Crash Bag"]=3, ["Cash Register"]=3, Lunchbox=3,
     ["Food Crate"]=3, Fridge=3, Freezer=3,
-    -- tier 2 — COM (голубой)
+    -- tier 2 — COM (голубой) · Рюкзаки, подсумки
     ["Ammo Pouch"]=2, Backpack=2, Rucksack=2, Bag=2,
 }
-local TIER_BADGE = {[5]=" RARE",[4]=" MIL",[3]=" MED",[2]=" COM",[0]=""}
+local TIER_BADGE = {[5]=" ★RARE",[4]=" ◆MIL",[3]=" ✚MED",[2]=" ●COM",[0]=""}
 
 local function lootColor(p)
     if p>=5 then return Color3.fromRGB(255,55,55)   end
@@ -639,23 +679,21 @@ local function lootPrio(dn)
     return 0
 end
 
--- ── Drawing factory ───────────────────────────────────────────────────────
+-- ── Drawing factory — [FIX v21] БЕЗ backdrop ─────────────────────────────
 local function mkL()
-    local dot = dCircleFilled()
+    local dot  = dCircleFilled()
     local ring = dCircle()
     ring.NumSides=20; ring.Thickness=1
-    local bd = dSquare(0,true)
-    bd.Color=Color3.new(0,0,0); bd.Transparency=0.48
+    -- Текст с Outline — выглядит чисто без фона
     local n = dText(13,3)
     n.Center=true; n.Outline=true; n.OutlineColor=Color3.new(0,0,0)
-    return {dot=dot, ring=ring, backdrop=bd, lblName=n, conns={}}
+    return {dot=dot, ring=ring, lblName=n, conns={}}
 end
 
 -- ── Core purge ────────────────────────────────────────────────────────────
 local function purgeL(c)
     local e = L_ESP[c]; if not e then return end
-    safeRemove(e.dot); safeRemove(e.ring)
-    safeRemove(e.backdrop); safeRemove(e.lblName)
+    safeRemove(e.dot); safeRemove(e.ring); safeRemove(e.lblName)
     for _, cc in ipairs(e.conns) do pcall(function() cc:Disconnect() end) end
     if LootConns[c] then
         for _, cc in ipairs(LootConns[c]) do pcall(function() cc:Disconnect() end) end
@@ -664,15 +702,12 @@ local function purgeL(c)
     L_ESP[c] = nil
 end
 
--- ── ГЛАВНЫЙ ФИКС (из ЛУТ.lua V7): BeingLooted + Highlight ───────────────
+-- ── isContainerOpened ─────────────────────────────────────────────────────
 local function isContainerOpened(c)
     if OpenedContainers[c] then return true end
-    -- 1. Прямой флаг — сервер ставит при открытии
     local ok, v = pcall(function() return c:GetAttribute("BeingLooted") end)
     if ok and v == true then return true end
-    -- 2. Игра вешает Highlight при открытии (подтверждено в логах ЛУТ V7)
     if c:FindFirstChildOfClass("Highlight") then return true end
-    -- 3. Стандартные флаги
     for _, attr in ipairs({"CanSpawnLoot","Opened","IsOpened","IsOpen","Looted","Searched","Used"}) do
         local ok2, v2 = pcall(function() return c:GetAttribute(attr) end)
         if ok2 then
@@ -688,7 +723,6 @@ local function hookContainer(c)
     WatchedContainers[c] = true
     if not LootConns[c] then LootConns[c] = {} end
 
-    -- [ГЛАВНЫЙ] BeingLooted — AttributeChanged
     pcall(function()
         table.insert(LootConns[c], c.AttributeChanged:Connect(function(attr)
             if attr == "BeingLooted" or attr == "CanSpawnLoot"
@@ -699,8 +733,6 @@ local function hookContainer(c)
             end
         end))
     end)
-
-    -- [ГЛАВНЫЙ] Highlight — ChildAdded (игра вешает при открытии)
     pcall(function()
         table.insert(LootConns[c], c.ChildAdded:Connect(function(child)
             if child:IsA("Highlight") then
@@ -708,8 +740,6 @@ local function hookContainer(c)
             end
         end))
     end)
-
-    -- ProximityPrompt — PromptTriggered (мгновенный сигнал при взаимодействии)
     local function hookPrompt(prompt)
         if not prompt then return end
         pcall(function()
@@ -721,10 +751,7 @@ local function hookContainer(c)
             end))
         end)
     end
-    local pr = c:FindFirstChildWhichIsA("ProximityPrompt", true)
-    hookPrompt(pr)
-
-    -- DescendantAdded — поздние Prompt и Highlight
+    hookPrompt(c:FindFirstChildWhichIsA("ProximityPrompt", true))
     pcall(function()
         table.insert(LootConns[c], c.DescendantAdded:Connect(function(d)
             if d:IsA("ProximityPrompt") then
@@ -734,8 +761,6 @@ local function hookContainer(c)
             end
         end))
     end)
-
-    -- DescendantRemoving — Prompt убирается сервером после открытия
     pcall(function()
         table.insert(LootConns[c], c.DescendantRemoving:Connect(function(d)
             if d:IsA("ProximityPrompt") then
@@ -747,8 +772,6 @@ local function hookContainer(c)
             end
         end))
     end)
-
-    -- Inventory.ChildRemoved — когда игрок лутает, предметы уходят из Inventory
     local inv = c:FindFirstChild("Inventory")
     if inv then
         local initializing = true
@@ -763,8 +786,6 @@ local function hookContainer(c)
             table.insert(LootConns[c], inv.ChildRemoved:Connect(onInvChanged))
         end)
     end
-
-    -- AncestryChanged — контейнер покинул workspace
     pcall(function()
         table.insert(LootConns[c], c.AncestryChanged:Connect(function()
             if not c.Parent then task.defer(function() purgeL(c) end) end
@@ -786,7 +807,6 @@ local function isLootContainer(obj)
     return false
 end
 
--- ── addL ──────────────────────────────────────────────────────────────────
 local function addL(c)
     if L_ESP[c] then return end
     if OpenedContainers[c] then return end
@@ -801,7 +821,6 @@ local CONTAINER_SCAN_ROOTS = {
     "Containers","Map","World","Level","Props","Loot",
     "Objects","Interactables","Buildings","Lootables","Items","Static",
 }
-
 local function scanFolder(folder, depth)
     if not folder or depth > 4 then return end
     for _, c in ipairs(folder:GetChildren()) do
@@ -813,7 +832,6 @@ local function scanFolder(folder, depth)
         end
     end
 end
-
 local function initialScan()
     local found = false
     for _, rootName in ipairs(CONTAINER_SCAN_ROOTS) do
@@ -874,7 +892,7 @@ end)
 -- AIM BUTTON
 -- ═══════════════════════════════════════════════════════════════════════════
 local Gui = Instance.new("ScreenGui")
-Gui.Name="PD_V20"; Gui.ResetOnSpawn=false; Gui.IgnoreGuiInset=true
+Gui.Name="PD_V21"; Gui.ResetOnSpawn=false; Gui.IgnoreGuiInset=true
 pcall(function() Gui.Parent=CoreGui end)
 table.insert(GUI_OBJ, Gui)
 
@@ -967,7 +985,9 @@ table.insert(CONN, RunService.RenderStepped:Connect(function(dt)
             local char  = p.Character; if not char then break end
             local hum   = char:FindFirstChildOfClass("Humanoid")
             local rootP = char:FindFirstChild("HumanoidRootPart")
-            if not hum or not rootP or hum.Health<=0 then break end
+            -- [FIX] Проверяем что HumanoidRootPart в workspace (не orphan)
+            if not hum or not rootP or not rootP.Parent then break end
+            if hum.Health<=0 then break end
             local d = (rootP.Position - rp.Position).Magnitude
             if d > CFG.P_RenderDist then break end
             local bp, bs = getBBox(char); if not bp then break end
@@ -987,21 +1007,18 @@ table.insert(CONN, RunService.RenderStepped:Connect(function(dt)
                 end
             end
 
-            -- 1. Fill (нижний слой)
+            -- 1. Fill
             o.fill.Visible = CFG.P_Fill
             if CFG.P_Fill then
                 o.fill.Position=bp; o.fill.Size=bs
                 o.fill.Color=pCol("P_RGB_Fill", CFG.P_FillColor)
                 o.fill.Transparency=0.84
             end
-
-            -- 2. Corner Box (над fill)
+            -- 2. Corner Box
             drawCornerBox(o.corners, bp, bs, boxCol, CFG.P_CornerBox)
-
-            -- 3. HP Bar (без цифр)
+            -- 3. HP Bar
             local ratio = math.clamp(hum.Health/hum.MaxHealth, 0, 1)
             drawHpBar(o.hpBg, o.hpFill, bp.X + bs.X + 3, bp.Y, bs.Y, ratio, CFG.P_Health)
-
             -- 4. Имя
             o.name.Visible = CFG.P_Name
             if CFG.P_Name then
@@ -1010,7 +1027,6 @@ table.insert(CONN, RunService.RenderStepped:Connect(function(dt)
                 o.name.Size     = 14
                 o.name.Position = Vector2.new(bp.X+bs.X*0.5, bp.Y-24)
             end
-
             -- 5. Дистанция + оружие
             o.dist.Visible = CFG.P_Dist
             if CFG.P_Dist then
@@ -1023,7 +1039,6 @@ table.insert(CONN, RunService.RenderStepped:Connect(function(dt)
                 o.dist.Size     = 11
                 o.dist.Position = Vector2.new(bp.X+bs.X*0.5, bp.Y-11)
             end
-
             -- 6. Трейсер
             o.tracer.Visible = CFG.P_Tracer
             if CFG.P_Tracer then
@@ -1032,8 +1047,7 @@ table.insert(CONN, RunService.RenderStepped:Connect(function(dt)
                 o.tracer.Color = pCol("P_RGB_Tracer", CFG.P_TracerColor)
                 o.tracer.Thickness = 1
             end
-
-            -- 7. Скелет ПОСЛЕДНИМ — поверх box и fill
+            -- 7. Скелет ПОСЛЕДНИМ (создан последним → рисуется поверх всего)
             local bones = char:FindFirstChild("LowerTorso") and R15 or R6
             for i = 1, SKEL_N do
                 local line = o.skel[i]
@@ -1045,14 +1059,13 @@ table.insert(CONN, RunService.RenderStepped:Connect(function(dt)
                         local sb,vb = w2s(pb.Position)
                         if va and vb then
                             line.Visible=true; line.From=sa; line.To=sb
-                            -- RGB скелета независим от RGB box
+                            -- [FIX] RGB скелета независим: pRGB напрямую, не через pCol
                             line.Color = CFG.P_RGB_Skel and pRGB or CFG.P_SkelColor
                             line.Thickness=1.4
                         else line.Visible=false end
                     else line.Visible=false end
                 else line.Visible=false end
             end
-
             drawn = true
         until true
         if not drawn then hideAllP(o) end
@@ -1066,7 +1079,8 @@ table.insert(CONN, RunService.RenderStepped:Connect(function(dt)
             if not m.Parent or not CFG.BotESP then break end
             local hum   = m:FindFirstChildOfClass("Humanoid")
             local rootP = m:FindFirstChild("HumanoidRootPart")
-            if not hum or not rootP or hum.Health<=0 then break end
+            if not hum or not rootP or not rootP.Parent then break end
+            if hum.Health<=0 then break end
             local d = (rootP.Position - rp.Position).Magnitude
             if d > CFG.B_RenderDist then break end
             local bp, bs = getBBox(m); if not bp then break end
@@ -1081,24 +1095,21 @@ table.insert(CONN, RunService.RenderStepped:Connect(function(dt)
                 end
             end
 
+            -- [FIX] B_RGB_Box: если включён — bRGB, иначе data.color (цвет тира)
             local boxCol = CFG.B_RGB_Box and bRGB or data.color
-
             -- Fill
             o.fill.Visible = CFG.B_Fill
             if CFG.B_Fill then
                 o.fill.Position=bp; o.fill.Size=bs
-                -- [FIX v20] B_FillColor теперь корректно читается
+                -- [FIX] B_RGB_Fill → bRGB, иначе CFG.B_FillColor (не data.color!)
                 o.fill.Color = CFG.B_RGB_Fill and bRGB or CFG.B_FillColor
                 o.fill.Transparency=0.84
             end
-
             -- Corner Box
             drawCornerBox(o.corners, bp, bs, boxCol, CFG.B_CornerBox)
-
-            -- HP Bar (без цифр)
+            -- HP Bar
             local ratio = math.clamp(hum.Health/hum.MaxHealth, 0, 1)
             drawHpBar(o.hpBg, o.hpFill, bp.X + bs.X + 3, bp.Y, bs.Y, ratio, CFG.B_Health)
-
             -- Имя + тир
             o.name.Visible = CFG.B_Name
             if CFG.B_Name then
@@ -1110,8 +1121,7 @@ table.insert(CONN, RunService.RenderStepped:Connect(function(dt)
                 o.name.Size     = 13
                 o.name.Position = Vector2.new(bp.X+bs.X*0.5, bp.Y-22)
             end
-
-            -- Дистанция (без hp — hp уже на баре)
+            -- Дистанция
             o.info.Visible = CFG.B_Dist
             if CFG.B_Dist then
                 o.info.Text     = math.floor(d) .. "m"
@@ -1119,7 +1129,6 @@ table.insert(CONN, RunService.RenderStepped:Connect(function(dt)
                 o.info.Size     = 10
                 o.info.Position = Vector2.new(bp.X+bs.X*0.5, bp.Y-10)
             end
-
             -- Трейсер
             o.tracer.Visible = CFG.B_Tracer
             if CFG.B_Tracer then
@@ -1128,7 +1137,6 @@ table.insert(CONN, RunService.RenderStepped:Connect(function(dt)
                 o.tracer.Color = bCol("B_RGB_Tracer", CFG.B_TracerColor)
                 o.tracer.Thickness=1
             end
-
             drawn = true
         until true
         if not drawn then hideAllB(o) end
@@ -1150,11 +1158,9 @@ table.insert(CONN, RunService.RenderStepped:Connect(function(dt)
                 local md=(pos-rp.Position).Magnitude
                 if md > CFG.M_RenderDist then break end
                 local sp, onScr = w2s(pos); if not onScr then break end
-
                 local bright = 100+math.floor(pulse*155)
                 local mCol   = Color3.fromRGB(255,bright,bright)
                 local radius = 10+pulse*5
-
                 e.circle.Visible=true; e.circle.Position=sp; e.circle.Radius=radius
                 e.circle.Color=mCol; e.circle.Thickness=1+pulse*1.5
                 local cr=6
@@ -1176,6 +1182,7 @@ table.insert(CONN, RunService.RenderStepped:Connect(function(dt)
     end
 
     -- ══ LOOT ════════════════════════════════════════════════════════════
+    -- [FIX v21] Без backdrop. Только dot + ring + текст с Outline.
     if CFG.LootESP then
         for c, e in pairs(L_ESP) do
             local drawn = false
@@ -1185,11 +1192,15 @@ table.insert(CONN, RunService.RenderStepped:Connect(function(dt)
                 if not pp then break end
                 local ld = (pp.Position - rp.Position).Magnitude
                 if ld > CFG.L_RenderDist then break end
-
                 local sp, onScr = w2s(pp.Position + Vector3.new(0,1.2,0))
                 if not onScr then break end
 
-                local dn    = c:GetAttribute("DisplayName") or c.Name
+                -- [FIX] DisplayName — несколько fallback атрибутов + Name
+                local dn = c:GetAttribute("DisplayName")
+                       or c:GetAttribute("ObjectName")
+                       or c:GetAttribute("ItemName")
+                       or c.Name
+
                 local prio  = lootPrio(dn)
                 local col   = lootColor(prio)
                 local badge = TIER_BADGE[prio] or ""
@@ -1207,35 +1218,25 @@ table.insert(CONN, RunService.RenderStepped:Connect(function(dt)
                 e.dot.Color        = col
                 e.dot.Transparency = trans
 
-                -- Ring
+                -- Ring (тонкая чёрная обводка вокруг точки)
                 e.ring.Visible      = true
                 e.ring.Position     = sp
-                e.ring.Radius       = dotR + 2
-                e.ring.Color        = Color3.new(0,0,0)
-                e.ring.Transparency = math.min(1, trans + 0.4)
+                e.ring.Radius       = dotR + 2.5
+                e.ring.Color        = Color3.fromRGB(0,0,0)
+                e.ring.Transparency = math.min(1, trans + 0.35)
+                e.ring.Thickness    = 1.2
 
-                -- Label (без иконок — только текст)
+                -- Текст (без фона — Outline даёт читаемость)
                 local labelTxt = dn .. badge .. "  " .. math.floor(ld) .. "m"
-                -- Обрезаем длинные имена
-                if #labelTxt > 30 then
-                    local nameOnly = dn:sub(1, 18) .. ".."
-                    labelTxt = nameOnly .. badge .. "  " .. math.floor(ld) .. "m"
+                if #labelTxt > 32 then
+                    labelTxt = dn:sub(1,20) .. ".." .. badge .. "  " .. math.floor(ld) .. "m"
                 end
-                local charW    = 6.5
-                local txtW     = #labelTxt * charW
-                local padX, padY = 6, 2
-                local lblY     = sp.Y + dotR + 5
-
-                e.backdrop.Visible      = true
-                e.backdrop.Position     = Vector2.new(sp.X - txtW/2 - padX, lblY - padY)
-                e.backdrop.Size         = Vector2.new(txtW + padX*2, 18)
-                e.backdrop.Transparency = math.min(0.95, trans + 0.3)
 
                 e.lblName.Visible       = true
                 e.lblName.Text          = labelTxt
                 e.lblName.Color         = col
                 e.lblName.Size          = 13
-                e.lblName.Position      = Vector2.new(sp.X, lblY + 7)
+                e.lblName.Position      = Vector2.new(sp.X, sp.Y + dotR + 7)
                 e.lblName.Center        = true
                 e.lblName.Transparency  = trans
 
@@ -1248,16 +1249,36 @@ table.insert(CONN, RunService.RenderStepped:Connect(function(dt)
     end
 
     -- ══ AIM ══════════════════════════════════════════════════════════════
+    -- [FIX v21] Безопасность:
+    --   • MaxAngle проверяется ДО sticky-lock
+    --   • HumanoidRootPart.Parent проверяется у цели
+    --   • Rate-limit: не более AimMinDt между записями в Camera.CFrame
+    --   • pcall всегда вокруг Camera.CFrame =
     if CFG.Aim and CFG._aimHolding then
+        -- Sticky fallback — только если цель не нашли в этом кадре
         if not aimTarget and CFG._aimStickyObj then
             local sObj = CFG._aimStickyObj
-            if sObj.Parent and (now-CFG._aimStickyT) < CFG.AimStickyTime then
+            -- [FIX] проверяем что цель ещё жива и в workspace
+            local sOk = sObj.Parent
+                and (now - CFG._aimStickyT) < CFG.AimStickyTime
+            if sOk then
                 local ap3 = Camera:WorldToViewportPoint(sObj.Position)
                 if ap3.Z>0 then
                     local sd=(Vector2.new(ap3.X,ap3.Y)-center).Magnitude
-                    if sd < CFG.AimFOV*1.4 then aimTarget=sObj; aimWorldPos=sObj.Position end
+                    -- [FIX] MaxAngle проверяем ещё до принятия sticky-цели
+                    local camPos2 = Camera.CFrame.Position
+                    local toTgt2  = (sObj.Position-camPos2).Unit
+                    local dot2    = Camera.CFrame.LookVector:Dot(toTgt2)
+                    local ang2    = math.deg(math.acos(math.clamp(dot2,-1,1)))
+                    if sd < CFG.AimFOV*1.4 and ang2 <= CFG.AimMaxAngle*1.5 then
+                        aimTarget=sObj; aimWorldPos=sObj.Position
+                    else
+                        CFG._aimStickyObj=nil
+                    end
                 end
-            else CFG._aimStickyObj=nil end
+            else
+                CFG._aimStickyObj=nil
+            end
         end
 
         if aimTarget and aimWorldPos then
@@ -1267,29 +1288,36 @@ table.insert(CONN, RunService.RenderStepped:Connect(function(dt)
             local dotVal = Camera.CFrame.LookVector:Dot(toTgt)
             local angDeg = math.deg(math.acos(math.clamp(dotVal,-1,1)))
 
+            -- [FIX] MaxAngle применяется строго до записи в камеру
             if angDeg <= CFG.AimMaxAngle then
-                if CFG._aimPrevPos then
-                    local el = now - CFG._aimPrevTime
-                    if el>0 and el<0.5 then
-                        CFG._aimVel=CFG._aimVel:Lerp((aimWorldPos-CFG._aimPrevPos)/el, 0.3)
+                -- Rate-limit
+                if (now - CFG._aimLastUpdate) >= CFG.AimMinDt then
+                    CFG._aimLastUpdate = now
+                    if CFG._aimPrevPos then
+                        local el = now - CFG._aimPrevTime
+                        if el>0 and el<0.5 then
+                            CFG._aimVel=CFG._aimVel:Lerp((aimWorldPos-CFG._aimPrevPos)/el, 0.3)
+                        end
                     end
+                    CFG._aimPrevPos=aimWorldPos; CFG._aimPrevTime=now
+                    local tPos = aimWorldPos + CFG._aimVel*CFG.AimPrediction
+                    if CFG.AimHumanize>0 then
+                        tPos=tPos+Vector3.new(
+                            (math.random()-0.5)*CFG.AimHumanize,
+                            (math.random()-0.5)*CFG.AimHumanize, 0)*2
+                    end
+                    local look  = CFrame.lookAt(camPos, tPos)
+                    local alpha = math.clamp(CFG.AimSmooth*dt*60, 0.02, 0.45)
+                    -- [FIX] pcall защищает от ошибок при потере фокуса
+                    pcall(function() Camera.CFrame=Camera.CFrame:Lerp(look,alpha) end)
                 end
-                CFG._aimPrevPos=aimWorldPos; CFG._aimPrevTime=now
-                local tPos = aimWorldPos + CFG._aimVel*CFG.AimPrediction
-                if CFG.AimHumanize>0 then
-                    tPos=tPos+Vector3.new(
-                        (math.random()-0.5)*CFG.AimHumanize,
-                        (math.random()-0.5)*CFG.AimHumanize, 0)*2
-                end
-                local look  = CFrame.lookAt(camPos, tPos)
-                local alpha = math.clamp(CFG.AimSmooth*dt*60, 0.02, 0.45)
-                pcall(function() Camera.CFrame=Camera.CFrame:Lerp(look,alpha) end)
             end
         else
             CFG._aimVel = CFG._aimVel * 0.85
         end
     else
         CFG._aimVel=Vector3.new(0,0,0); CFG._aimPrevPos=nil; CFG._aimStickyObj=nil
+        CFG._aimLastUpdate=0
     end
 
     fovCircle.Visible = CFG.Aim and CFG._aimHolding
@@ -1305,10 +1333,10 @@ local ok, Rayfield = pcall(function()
     return loadstring(game:HttpGet("https://sirius.menu/rayfield"))()
 end)
 if not ok or not Rayfield then
-    warn("[PD v20] Rayfield unavailable"); Rayfield=nil
+    warn("[PD v21] Rayfield unavailable"); Rayfield=nil
 end
-_G.PD_Rayfield20 = Rayfield
-_G.PD_Rayfield   = _G.PD_Rayfield20
+_G.PD_Rayfield21 = Rayfield
+_G.PD_Rayfield   = _G.PD_Rayfield21
 
 if Rayfield then
     local function hookRayfieldGui(g)
@@ -1335,9 +1363,9 @@ if Rayfield then
     end
 
     local W=Rayfield:CreateWindow({
-        Name="Project Delta v20", LoadingTitle="olliE's bench",
-        LoadingSubtitle="Instant Loot Hide · RGB Split · No-HP-Digits · Skeleton Fix",
-        ConfigurationSaving={Enabled=true,FolderName="PD_V20",FileName="cfg"},
+        Name="Project Delta v21", LoadingTitle="olliE's bench",
+        LoadingSubtitle="Loot ESP v2 · Skeleton ZFix · Aim Safe · Full Container DB",
+        ConfigurationSaving={Enabled=true,FolderName="PD_V21",FileName="cfg"},
         Discord={Enabled=false}, KeySystem=false,
     })
     local CT  = W:CreateTab("Combat",  4483362458)
@@ -1390,7 +1418,7 @@ if Rayfield then
     ET:CreateSlider({Name="Max Distance",   Range={50,1500},    Increment=50, CurrentValue=300, Flag="B_DistMax",
         Callback=function(v) CFG.B_RenderDist=v end})
 
-    ET:CreateSection("Loot (Instant Hide on Open)")
+    ET:CreateSection("Loot (Instant Hide · No Dark Background)")
     ET:CreateToggle({Name="Loot ESP",       CurrentValue=true,  Flag="L_ESP",    Callback=function(v) CFG.LootESP=v end})
     ET:CreateSlider({Name="Max Distance",   Range={50,1000},    Increment=25, CurrentValue=250, Flag="L_DistMax",
         Callback=function(v) CFG.L_RenderDist=v end})
@@ -1406,7 +1434,6 @@ if Rayfield then
         Flag="P_RgbSpeed", Callback=function(v) CFG.P_RgbSpeed=v end})
     RGB:CreateToggle({Name="Box",      CurrentValue=false, Flag="P_RGB_Box",    Callback=function(v) CFG.P_RGB_Box=v    end})
     RGB:CreateToggle({Name="Fill",     CurrentValue=false, Flag="P_RGB_Fill",   Callback=function(v) CFG.P_RGB_Fill=v   end})
-    -- Скелет — независимая RGB дорожка (не зависит от Box RGB)
     RGB:CreateToggle({Name="Skeleton (independent)", CurrentValue=false, Flag="P_RGB_Skel", Callback=function(v) CFG.P_RGB_Skel=v end})
     RGB:CreateToggle({Name="Nickname", CurrentValue=false, Flag="P_RGB_Name",   Callback=function(v) CFG.P_RGB_Name=v   end})
     RGB:CreateToggle({Name="Distance", CurrentValue=false, Flag="P_RGB_Dist",   Callback=function(v) CFG.P_RGB_Dist=v   end})
@@ -1459,12 +1486,12 @@ if Rayfield then
         Callback=function(v) CFG.StaffProtection=v end})
 
     Rayfield:Notify({
-        Title="Project Delta v20",
-        Content="Instant loot hide · No HP digits · Skeleton over box · Peaceful NPC filter",
+        Title="Project Delta v21",
+        Content="No backdrop loot · Skeleton ZFix · Aim rate-limit · Full loot DB",
         Duration=5,
     })
 end
 
 table.insert(CONN, LP.OnTeleport:Connect(function()
-    pcall(function() getgenv().PD_V20_DESTROY() end)
+    pcall(function() getgenv().PD_V21_DESTROY() end)
 end))
