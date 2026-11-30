@@ -1284,17 +1284,12 @@ table.insert(CONN, RunService.RenderStepped:Connect(function(dt)
                 local t     = math.clamp(ld / CFG.L_RenderDist, 0, 1)
                 local trans = t * CFG.L_MinBright
 
-                -- [v23] dot радиус + пульс для высоких тиров
-                local baseR = prio >= 5 and 8
-                           or prio >= 4 and 7
-                           or prio >= 3 and 6
-                           or prio >= 2 and 5
-                           or 4
-                -- RARE/MIL: dot радиус пульсирует ±2 (как мина)
-                local dotR = baseR
-                if prio >= 4 then
-                    dotR = baseR + lootPulse * 2.5
-                end
+                -- dot радиус фиксированный, без пульса
+                local dotR = prio >= 5 and 8
+                          or prio >= 4 and 7
+                          or prio >= 3 and 6
+                          or prio >= 2 and 5
+                          or 4
 
                 -- Dot
                 e.dot.Visible      = true
@@ -1311,18 +1306,8 @@ table.insert(CONN, RunService.RenderStepped:Connect(function(dt)
                 e.ring.Transparency = math.min(0.85, trans + 0.35)
                 e.ring.Thickness    = 1.4
 
-                -- Ring2 — внешнее мигающее кольцо (только RARE/MIL)
-                if prio >= 4 then
-                    local r2pulse = lootPulse -- 0..1
-                    e.ring2.Visible      = true
-                    e.ring2.Position     = sp
-                    e.ring2.Radius       = dotR + 7 + r2pulse * 3
-                    e.ring2.Color        = col
-                    e.ring2.Transparency = 0.3 + (1 - r2pulse) * 0.55
-                    e.ring2.Thickness    = 0.8 + r2pulse * 0.6
-                else
-                    e.ring2.Visible = false
-                end
+                -- Ring2 отключён
+                e.ring2.Visible = false
 
                 -- Текст: имя
                 local nameTxt = dn
