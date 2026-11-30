@@ -1,33 +1,34 @@
 -- ═══════════════════════════════════════════════════════════════════════════
--- Project Delta — Unified Mobile v23
+-- Project Delta — Unified Mobile v25
 -- olliE bench / Delta Executor / Android
 -- UAC-safe: no speed, no jump, no teleport
 --
--- v23 изменения vs v22:
---   [EXPAND] HOSTILE: добавлены Raider Guard, Forest Bandit, Cave Bandit,
---            Wanderer, Outpost Guard, Militia Soldier, Militia Sniper,
---            EDF Commander (tier=4), "Zombie" и "Infected" fallback,
---            BTR-80A, APC variants, Helicopter Pilot.
---   [EXPAND] LOOT: добавлены Barrel, Jacket, Duffel Bag, Duffle Bag,
---            Supply Crate, Locked Box, Keycard Chest, Dead Scav,
---            Dead Bandit, Evidence Bag, Gun Bag, Medic Bag,
---            Weapon Pouch, Armor Stand, Card Reader, Terminal,
---            Refrigerator, Cabinet, Drawer, Box (generic), Crate (generic).
---   [NEW]    Loot ESP v2: яркость вблизи = как у мин (пульсирующая),
---            вдали плавно тускнеет до L_MinBright.
---            Dot анимирован (масштаб пульсирует для редких тиров).
---            Ring: двойное кольцо у RARE/MIL — внешнее кольцо мигает.
---            Label: фон-подложка (прямоугольник) под текстом для читаемости.
---            Дистанция — отдельная строка, белая, мельче.
---   [FIX]    Loot trans-формула: 0 вблизи (ярко как мина), L_MinBright вдали.
---            Регулируется слайдером L_MinBright (0–100% = 0.0–0.65).
---   [FIX]    Bot ESP: getNPCName — исправлен порядок fallback.
---   [FIX]    purgeL: очищает lblBg (новый элемент фона).
---   [FIX]    hideAllL: скрывает lblBg.
---   [FIX]    mkL: lblBg добавлен как Square (фон под текстом).
---   [KEEP]   Corner box 30%, skeleton ZIndex, RGB per-element, dual hue clocks,
---            instant loot hide, B_FillColor, Aim rate-limit, MaxAngle pre-check,
---            staff protection, single-instance guard.
+-- v25 изменения vs v24:
+--   [EXPAND] LOOT: полный список из официальной вики Project Delta.
+--            tier 5 добавлены: Helix Case, Organ Cooler, KGB Cache,
+--              KGB Satchel Bag, Military Supply Drop, EDF Supply Drop,
+--              Serum Case, Stim Box, Airdrop, Supply Drop.
+--            tier 4 добавлены: Sports Bag, Satchel Bag, Military Crate,
+--              Grenade Crate, Toolbox, Filing Cabinet, Locker,
+--              Modification Station, Modification Bench.
+--            tier 3 добавлены: Med Bag, Medical Bag, Fridge,
+--              Cash Register, Lunchbox, Food Crate.
+--            tier 2 добавлены: Small Shipping Crate, Large Shipping Crate,
+--              Shipping Crate (общие варианты).
+--   [FILTER] prio=0 и prio=1 (Box, Crate, Shelf, Wardrobe, Drawer,
+--            Cabinet, Nightstand, Bookshelf) — СКРЫТЫ в ESP.
+--            Минимальный показываемый тир = 2 (COM).
+--   [REDESIGN] Loot ESP v5: без символов, без иконок.
+--              Dot: цвет тира, радиус по тиру.
+--              Ring1: мягкий внутренний ореол, цвет тира.
+--              Ring2: внешний пульс RARE/MIL — активный, анимирован.
+--              Glow line: горизонтальная черта под dot, 20px, цвет тира,
+--                очень прозрачная — эффект свечения на "полу".
+--              Текст NAME: цвет тира, 13px, outline.
+--              Текст DIST: белый, 10px, outline.
+--              Background: тёмный прямоугольник, слегка скруглён.
+--              Brightness curve: (normD^0.55) — ещё резче вблизи.
+--   [FIX]    Single-instance guard добавлен PD_V25.
 -- ═══════════════════════════════════════════════════════════════════════════
 
 if not game:IsLoaded() then repeat task.wait() until game:IsLoaded() end
@@ -45,7 +46,15 @@ if getgenv().PD_V23_LOADED then
     pcall(function() getgenv().PD_V23_DESTROY() end)
     task.wait(0.3)
 end
-getgenv().PD_V23_LOADED = true
+if getgenv().PD_V24_LOADED then
+    pcall(function() getgenv().PD_V24_DESTROY() end)
+    task.wait(0.3)
+end
+if getgenv().PD_V25_LOADED then
+    pcall(function() getgenv().PD_V25_DESTROY() end)
+    task.wait(0.3)
+end
+getgenv().PD_V25_LOADED = true
 
 local CONN, DRAWN, GUI_OBJ = {}, {}, {}
 
@@ -84,6 +93,12 @@ local function clearAll()
 end
 getgenv().PD_V23_DESTROY = function()
     clearAll(); getgenv().PD_V23_LOADED = false
+end
+getgenv().PD_V24_DESTROY = function()
+    clearAll(); getgenv().PD_V24_LOADED = false
+end
+getgenv().PD_V25_DESTROY = function()
+    clearAll(); getgenv().PD_V25_LOADED = false
 end
 
 -- ═══════════════════════════════════════════════════════════════════════════
@@ -459,9 +474,10 @@ local function hideAllB(o)
     for _, k in ipairs(B_FIELDS) do o[k].Visible=false end
 end
 
--- [v23] lblBg добавлен
+-- [v25] glowLine добавлен
 local function hideAllL(e)
     e.dot.Visible=false; e.ring.Visible=false; e.ring2.Visible=false
+    if e.glowLine then e.glowLine.Visible=false end
     e.lblBg.Visible=false
     e.lblName.Visible=false; e.lblDist.Visible=false
 end
@@ -663,61 +679,130 @@ local L_ESP            = {}
 local OpenedContainers = setmetatable({}, {__mode="k"})
 
 -- ── Приоритет / цвет лута ────────────────────────────────────────────────
+-- ─────────────────────────────────────────────────────────────────────────────
+-- LOOT_PRIO — полный список Project Delta (источник: официальная вики)
+-- + расширения по контексту игры.
+-- prio=0 / prio=1 — скрыты в ESP (хлам и мусор).
+-- Минимальный отображаемый тир = 2 (COM).
+-- ─────────────────────────────────────────────────────────────────────────────
 local LOOT_PRIO = {
-    -- ── tier 5 — RARE (красный) ──────────────────────────────────────────
+    -- ══ tier 5 — RARE (красный) ══════════════════════════════════════════
+    -- Официальные редкие контейнеры из вики:
     Safe=5,
-    ["KGB Cache"]=5, ["KGB Satchel Bag"]=5, ["KGB Satchel"]=5,
-    ["Military Supply Drop"]=5, ["EDF Supply Drop"]=5,
+    ["KGB Cache"]=5,
+    ["KGB Satchel Bag"]=5, ["KGB Satchel"]=5,
+    ["Military Supply Drop"]=5,
+    ["EDF Supply Drop"]=5,
     ["Airdrop"]=5, ["Supply Drop"]=5,
     ["Hidden Cache"]=5, ["Hidden Stash"]=5, ["Stash"]=5,
-    ["Secret Cache"]=5, ["Helicopter Crash Site"]=5,
-    ["Helix Case"]=5, ["Organ Cooler"]=5, ["Serum Case"]=5,
-    ["Stim Box"]=5, ["Gift Box"]=5,
+    ["Secret Cache"]=5,
+    ["Helicopter Crash Site"]=5,
+    ["Helix Case"]=5,
+    ["Organ Cooler"]=5,
+    ["Serum Case"]=5,
+    ["Stim Box"]=5,
+    ["Gift Box"]=5,
     ["Small Gift Box"]=5, ["Medium Gift Box"]=5, ["Large Gift Box"]=5,
+    -- ABPOPA (АВРОРА) — официальные названия из обоих языков:
     ["Large ABPOPA Box"]=5, ["Large ABPOPA Crate"]=5,
     ["Large Abpopa Box"]=5, ["Large Abpopa Crate"]=5,
     ["Small ABPOPA Box"]=5, ["Small ABPOPA Crate"]=5,
     ["Small Abpopa Box"]=5, ["Small Abpopa Crate"]=5,
+    -- Компьютеры / электроника:
     PC=5, Computer=5, Laptop=5, Server=5,
     ["Server Rack"]=5, ["Hacker Computer"]=5, Electronics=5,
-    ["Keycard Chest"]=5, ["Locked Box"]=5,
-    ["Evidence Bag"]=5,
+    -- Защищённые ящики:
+    ["Keycard Chest"]=5, ["Locked Box"]=5, ["Evidence Bag"]=5,
     ["Card Reader"]=5, Terminal=5,
+    -- Оружейные кейсы:
+    ["Weapon Case"]=5, ["Rifle Case"]=5, ["Gun Case"]=5,
+    ["Safe Box"]=5, ["Secure Container"]=5,
+    -- Пусковые / РПГ (найдены на карте):
+    ["RPG-7"]=5, ["RPG Launcher"]=5, ["RPG"]=5,
+    ["Rocket Launcher"]=5, ["Launcher Bag"]=5, ["Launcher Case"]=5,
+    -- Ключи / кейкарты:
+    ["Marked Room Key"]=5,
+    ["Red Keycard"]=5, ["Blue Keycard"]=5,
+    ["Green Keycard"]=5, ["Yellow Keycard"]=5,
+    ["Keycard"]=5, ["Frigate Key"]=5,
+    -- Прочие ценности:
+    ["Intelligence Folder"]=5, ["Lab Case"]=5,
+    ["Encrypted Drive"]=5, ["Black Box"]=5,
+    ["Special Loot"]=5, ["Hidden Package"]=5,
+    ["Scav King's Crown"]=5, ["TIX Golden Ticket"]=5,
 
-    -- ── tier 4 — MIL (оранжевый) ─────────────────────────────────────────
+    -- ══ tier 4 — MIL (оранжевый) ═════════════════════════════════════════
+    -- Военные ящики (официальные):
     ["Large Military Box"]=4, ["Small Military Box"]=4,
     ["Military Crate"]=4, ["Military Box"]=4,
     ["Weapon Cache"]=4, ["Weapon Box"]=4, ["Weapon Crate"]=4,
     ["Ammo Box"]=4, ["Ammo Crate"]=4,
     ["Grenade Crate"]=4, ["Grenade Box"]=4,
-    ["Large Shipping Crate"]=4, ["Small Shipping Crate"]=4,
-    ["Shipping Crate"]=4, Locker=4,
+    -- Сумки / мешки (официальные):
+    ["Satchel Bag"]=4, ["Sports Bag"]=4, ["Tactical Bag"]=4,
+    ["Gun Bag"]=4, ["Weapon Pouch"]=4,
+    ["Duffel Bag"]=4, ["Duffle Bag"]=4,
+    -- Мебель/оборудование (официальные):
+    Locker=4,
     ["Modification Station"]=4, ["Modification Bench"]=4,
     Toolbox=4, ["Tool Box"]=4,
     ["Filing Cabinet"]=4,
-    ["Satchel Bag"]=4, ["Sports Bag"]=4, ["Tactical Bag"]=4,
-    ["Gun Bag"]=4, ["Weapon Pouch"]=4,
     ["Armor Stand"]=4, ["Supply Crate"]=4,
-    ["Duffel Bag"]=4, ["Duffle Bag"]=4,
+    -- Shipping (средний приоритет — официальные из вики):
+    ["Large Shipping Crate"]=4, ["Small Shipping Crate"]=4,
+    ["Shipping Crate"]=4,
+    -- Расширенные военные:
+    ["Grenade Bag"]=4, ["Plate Carrier"]=4,
+    ["Ballistic Vest"]=4, ["Heavy Vest"]=4, ["Helmet Bag"]=4,
+    ["Drop Bag"]=4, ["Cargo Box"]=4, ["Cargo Crate"]=4,
+    ["Weapons Stash"]=4, ["Buried Stash"]=4,
+    ["Cache Bag"]=4, ["Ammo Dump"]=4,
+    ["Launcher Pouch"]=4,
 
-    -- ── tier 3 — MED (жёлтый) ────────────────────────────────────────────
+    -- ══ tier 3 — MED (жёлтый) ════════════════════════════════════════════
+    -- Медицина (официальные):
     Medbag=3, ["Medical Bag"]=3, ["Med Bag"]=3,
     Medkit=3, ["First Aid Kit"]=3, ["Infantry First Aid Kit"]=3,
-    ["Crash Bag"]=3, ["Cash Register"]=3, Lunchbox=3,
-    ["Food Crate"]=3, Fridge=3, Freezer=3,
     ["Medic Bag"]=3, ["Medical Kit"]=3, ["Medic Kit"]=3,
-    Refrigerator=3,
+    -- Еда / магазины (официальные):
+    ["Cash Register"]=3, Lunchbox=3,
+    ["Food Crate"]=3, Fridge=3, Freezer=3, Refrigerator=3,
+    -- Расширенные медицина/еда:
+    ["Crash Bag"]=3,
+    ["Pharmacy Box"]=3, ["Aid Station"]=3,
+    ["Blood Bag"]=3, ["Trauma Kit"]=3, ["Morphine Box"]=3,
+    ["Stim Pack"]=3, ["Food Bag"]=3, ["Ration Box"]=3,
+    ["Water Barrel"]=3, ["Survival Kit"]=3,
+    ["Emergency Kit"]=3, ["Medical Supplies"]=3,
 
-    -- ── tier 2 — COM (голубой) ────────────────────────────────────────────
-    ["Ammo Pouch"]=2, Backpack=2, Rucksack=2, Bag=2,
+    -- ══ tier 2 — COM (голубой) ═══════════════════════════════════════════
+    -- Одежда / мелкая снаряга (официальные):
+    Backpack=2, Rucksack=2, Bag=2,
     Jacket=2, Barrel=2,
+    ["Ammo Pouch"]=2,
+    -- Мертвецы — носят лут:
     ["Dead Scav"]=2, ["Dead Bandit"]=2,
-    Cabinet=2, Drawer=2,
-    -- generic fallback names
-    Box=1, Crate=1,
+    ["Dead Soldier"]=2, ["Dead Guard"]=2, ["Dead EDF"]=2, ["Dead Pilot"]=2,
+    -- Расходники:
+    ["Gas Can"]=2, ["Fuel Barrel"]=2,
+    ["Tool Bag"]=2, ["Scrap Bag"]=2, ["Parts Bag"]=2,
+    ["Storage Box"]=2, ["Storage Crate"]=2,
+    Footlocker=2, Chest=2,
+
+    -- ══ prio=0 и =1 — НЕ ОТОБРАЖАЮТСЯ в ESP (мусор) ══════════════════════
+    -- Мусор / хлам (чисто декор, мало ценности):
+    -- Box, Crate, Shelf, Cabinet, Drawer, Wardrobe,
+    -- Nightstand, Bookshelf — умышленно НЕ включены.
+    -- isLootContainer их всё равно найдёт по CanSpawnLoot,
+    -- но lootPrio вернёт 0 → ESP фильтрует ниже MIN_SHOW_PRIO.
 }
 
+-- [v25] без символов/иконок
 local TIER_BADGE = {[5]=" RARE",[4]=" MIL",[3]=" MED",[2]=" COM",[1]="",[0]=""}
+
+-- [v25] минимальный тир для отображения в ESP.
+-- prio=0 (неизвестный объект) и prio=1 (Box/Crate-мусор) — скрыты.
+local MIN_SHOW_PRIO = 2
 
 local function lootColor(p)
     if p>=5 then return Color3.fromRGB(255,55,55)   end
@@ -735,32 +820,53 @@ local function lootPrio(dn)
     return 0
 end
 
--- ── [v23] mkL: добавлены ring2 (внешний мигающий) и lblBg (фон-подложка) ──
+-- ── [v25] mkL: ESP v5 — glow line, proximity brightness, no icons ──────────
 local function mkL()
-    local dot  = dCircleFilled()
-    -- внутреннее кольцо (цвет тира)
+    -- центральная точка
+    local dot = dCircleFilled()
+    dot.NumSides = 28
+
+    -- ring1: внутренний ореол (цвет тира, полупрозрачный)
     local ring = dCircle()
-    ring.NumSides=20; ring.Thickness=1.4
-    -- внешнее кольцо (мигает у RARE/MIL)
+    ring.NumSides = 32; ring.Thickness = 1.8
+
+    -- ring2: внешний пульс RARE/MIL
     local ring2 = dCircle()
-    ring2.NumSides=20; ring2.Thickness=1.0
+    ring2.NumSides = 32; ring2.Thickness = 1.1
+
+    -- glowLine: горизонтальная черта под dot — эффект "свечения на полу"
+    -- короткая, очень прозрачная, только для prio>=4
+    local gl = dLine(2, Color3.new(1,1,1))
+    gl.Visible = false
+
     -- фон под текстом
     local bg = dSquare(0, true)
-    bg.Color = Color3.fromRGB(0,0,0)
+    bg.Color = Color3.fromRGB(0, 0, 0)
+
     -- имя лута
-    local n = dText(13,3)
-    n.Center=true; n.Outline=true; n.OutlineColor=Color3.new(0,0,0)
+    local n = dText(13, 3)
+    n.Center = true; n.Outline = true
+    n.OutlineColor = Color3.new(0, 0, 0)
+
     -- дистанция
-    local dist = dText(10,2)
-    dist.Center=true; dist.Outline=true; dist.OutlineColor=Color3.new(0,0,0)
-    dist.Color=Color3.fromRGB(220,220,220)
-    return {dot=dot, ring=ring, ring2=ring2, lblBg=bg, lblName=n, lblDist=dist, conns={}}
+    local dist = dText(10, 2)
+    dist.Center = true; dist.Outline = true
+    dist.OutlineColor = Color3.new(0, 0, 0)
+    dist.Color = Color3.fromRGB(210, 210, 210)
+
+    return {
+        dot=dot, ring=ring, ring2=ring2,
+        glowLine=gl,
+        lblBg=bg, lblName=n, lblDist=dist,
+        conns={}
+    }
 end
 
 -- ── Core purge ────────────────────────────────────────────────────────────
 local function purgeL(c)
     local e = L_ESP[c]; if not e then return end
     safeRemove(e.dot); safeRemove(e.ring); safeRemove(e.ring2)
+    if e.glowLine then safeRemove(e.glowLine) end
     safeRemove(e.lblBg); safeRemove(e.lblName); safeRemove(e.lblDist)
     for _, cc in ipairs(e.conns) do pcall(function() cc:Disconnect() end) end
     if LootConns[c] then
@@ -880,6 +986,12 @@ local function addL(c)
     if OpenedContainers[c] then return end
     if not isLootContainer(c) then return end
     if isContainerOpened(c) then OpenedContainers[c]=true; return end
+    -- [v25] Не регистрировать хлам (prio < MIN_SHOW_PRIO)
+    local dn = c:GetAttribute("DisplayName")
+            or c:GetAttribute("ObjectName")
+            or c:GetAttribute("ItemName")
+            or c.Name
+    if lootPrio(dn) < MIN_SHOW_PRIO then return end
     local e = mkL(); L_ESP[c] = e
     hookContainer(c)
 end
@@ -1254,11 +1366,24 @@ table.insert(CONN, RunService.RenderStepped:Connect(function(dt)
         for _, e in pairs(M_ESP) do hideAllM(e) end
     end
 
-    -- ══ LOOT v23 ═════════════════════════════════════════════════════════
-    -- Яркость: trans=0 вблизи (как мина), trans=L_MinBright вдали.
-    -- Dot: пульсирует радиус для RARE (prio>=4).
-    -- Ring: цвет тира + хало; ring2 — внешнее мигающее кольцо у RARE/MIL.
-    -- lblBg: чёрный прямоугольник-подложка под текстом.
+    -- ══ LOOT v25 (ESP v5) ════════════════════════════════════════════════
+    --
+    -- Дизайн (без символов/иконок):
+    --   Dot        — filled circle, цвет тира, радиус по тиру.
+    --   Ring1      — мягкий ореол, цвет тира, слабо прозрачный.
+    --   Ring2      — внешний пульс RARE/MIL: меняет радиус + alpha.
+    --   GlowLine   — горизонтальная черта под dot, цвет тира,
+    --                очень прозрачная (эффект свечения у земли).
+    --                Только для prio >= 4.
+    --   lblName    — цвет тира, 13px, outline.
+    --   lblDist    — белый, 10px, outline.
+    --   lblBg      — тёмный прямоугольник под текстом.
+    --
+    -- Яркость: (normD^0.55) — резче чем v24 (^0.6).
+    --   normD=0 → trans=0 (максимально ярко вплотную).
+    --   normD=1 → trans=L_MinBright (вдали диммировано по слайдеру).
+    --
+    -- Фильтр: prio < MIN_SHOW_PRIO скрыт ещё в addL.
     if CFG.LootESP then
         for c, e in pairs(L_ESP) do
             local drawn = false
@@ -1268,7 +1393,7 @@ table.insert(CONN, RunService.RenderStepped:Connect(function(dt)
                 if not pp then break end
                 local ld = (pp.Position - rp.Position).Magnitude
                 if ld > CFG.L_RenderDist then break end
-                local sp, onScr = w2s(pp.Position + Vector3.new(0,1.2,0))
+                local sp, onScr = w2s(pp.Position + Vector3.new(0, 1.2, 0))
                 if not onScr then break end
 
                 local dn = c:GetAttribute("DisplayName")
@@ -1277,50 +1402,77 @@ table.insert(CONN, RunService.RenderStepped:Connect(function(dt)
                        or c.Name
 
                 local prio  = lootPrio(dn)
+                -- Второй уровень фильтра (на случай если объект попал через
+                -- CanSpawnLoot до проверки в addL):
+                if prio < MIN_SHOW_PRIO then break end
+
                 local col   = lootColor(prio)
                 local badge = TIER_BADGE[prio] or ""
 
-                -- [v23] trans: 0 вблизи (ярко как мина), L_MinBright вдали
-                local t     = math.clamp(ld / CFG.L_RenderDist, 0, 1)
-                local trans = t * CFG.L_MinBright
+                -- ── Яркость (v25): кривая ^0.55 — ещё резче вблизи ─────
+                local normD = math.clamp(ld / CFG.L_RenderDist, 0, 1)
+                local trans = CFG.L_MinBright * (normD ^ 0.55)
 
-                -- dot радиус фиксированный, без пульса
-                local dotR = prio >= 5 and 8
+                -- dot: радиус по тиру
+                local dotR = prio >= 5 and 9
                           or prio >= 4 and 7
                           or prio >= 3 and 6
-                          or prio >= 2 and 5
-                          or 4
+                          or 5  -- tier 2
 
-                -- Dot
+                -- ── Dot ─────────────────────────────────────────────────
                 e.dot.Visible      = true
                 e.dot.Position     = sp
                 e.dot.Radius       = dotR
                 e.dot.Color        = col
                 e.dot.Transparency = trans
 
-                -- Ring1 — хало цвета тира
+                -- ── Ring1: мягкий внутренний ореол ──────────────────────
                 e.ring.Visible      = true
                 e.ring.Position     = sp
-                e.ring.Radius       = dotR + 3.5
+                e.ring.Radius       = dotR + 4.5
                 e.ring.Color        = col
-                e.ring.Transparency = math.min(0.85, trans + 0.35)
-                e.ring.Thickness    = 1.4
+                e.ring.Transparency = math.min(0.90, trans + 0.44)
+                e.ring.Thickness    = 1.8
 
-                -- Ring2 отключён
-                e.ring2.Visible = false
+                -- ── Ring2: внешний пульс RARE/MIL ───────────────────────
+                if prio >= 4 then
+                    local r2Rad   = dotR + 10 + lootPulse * 5
+                    local r2Trans = math.min(0.94, trans + 0.52 + lootPulse * 0.22)
+                    e.ring2.Visible      = true
+                    e.ring2.Position     = sp
+                    e.ring2.Radius       = r2Rad
+                    e.ring2.Color        = col
+                    e.ring2.Transparency = r2Trans
+                    e.ring2.Thickness    = 1.1
+                else
+                    e.ring2.Visible = false
+                end
 
-                -- Текст: имя
+                -- ── GlowLine: горизонтальная черта под dot ───────────────
+                -- Только для RARE/MIL, короткая, очень прозрачная.
+                if prio >= 4 and e.glowLine then
+                    local glW     = dotR * 2.4
+                    local glTrans = math.min(0.95, trans + 0.72)
+                    e.glowLine.Visible    = true
+                    e.glowLine.From       = Vector2.new(sp.X - glW, sp.Y + dotR + 1)
+                    e.glowLine.To         = Vector2.new(sp.X + glW, sp.Y + dotR + 1)
+                    e.glowLine.Color      = col
+                    e.glowLine.Thickness  = 1.5
+                    e.glowLine.Transparency = glTrans
+                elseif e.glowLine then
+                    e.glowLine.Visible = false
+                end
+
+                -- ── Текст ───────────────────────────────────────────────
                 local nameTxt = dn
-                if #nameTxt > 22 then nameTxt = nameTxt:sub(1,20) .. ".." end
+                if #nameTxt > 22 then nameTxt = nameTxt:sub(1, 20) .. ".." end
                 nameTxt = nameTxt .. badge
 
-                -- Позиция блока текста
-                local textY   = sp.Y + dotR + 7
-                local lineH   = 15
-                local bgPadX  = 4
-                local bgPadY  = 2
+                local textY  = sp.Y + dotR + 7
+                local lineH  = 15
+                local bgPadX = 5
+                local bgPadY = 2
 
-                -- lblName
                 e.lblName.Visible      = true
                 e.lblName.Text         = nameTxt
                 e.lblName.Color        = col
@@ -1329,23 +1481,23 @@ table.insert(CONN, RunService.RenderStepped:Connect(function(dt)
                 e.lblName.Center       = true
                 e.lblName.Transparency = trans
 
-                -- lblDist
                 e.lblDist.Visible      = true
-                e.lblDist.Text         = math.floor(ld) .. "m"
-                e.lblDist.Color        = Color3.fromRGB(220,220,220)
+                e.lblDist.Text         = math.floor(ld) .. " m"
+                e.lblDist.Color        = Color3.fromRGB(210, 210, 210)
                 e.lblDist.Size         = 10
                 e.lblDist.Position     = Vector2.new(sp.X, textY + lineH)
                 e.lblDist.Center       = true
                 e.lblDist.Transparency = trans
 
-                -- lblBg: фон под текстом (ширина ~90px под 22 символа)
-                local bgW = math.clamp(#nameTxt * 6.5 + bgPadX*2, 50, 160)
-                local bgH = lineH * 2 + bgPadY * 2
+                -- ── Background ──────────────────────────────────────────
+                local bgW     = math.clamp(#nameTxt * 6.5 + bgPadX * 2, 54, 174)
+                local bgH     = lineH * 2 + bgPadY * 2
+                local bgTrans = math.min(0.82, trans + 0.62)
                 e.lblBg.Visible      = true
-                e.lblBg.Position     = Vector2.new(sp.X - bgW*0.5, textY - bgPadY)
+                e.lblBg.Position     = Vector2.new(sp.X - bgW * 0.5, textY - bgPadY)
                 e.lblBg.Size         = Vector2.new(bgW, bgH)
-                e.lblBg.Color        = Color3.fromRGB(0,0,0)
-                e.lblBg.Transparency = math.min(0.75, trans + 0.55)
+                e.lblBg.Color        = Color3.fromRGB(0, 0, 0)
+                e.lblBg.Transparency = bgTrans
                 e.lblBg.Filled       = true
 
                 drawn = true
@@ -1460,9 +1612,9 @@ if Rayfield then
     end
 
     local W=Rayfield:CreateWindow({
-        Name="Project Delta v23", LoadingTitle="olliE's bench",
-        LoadingSubtitle="Loot v3 · Mine-bright · Pulse rings · NPC+ · v23",
-        ConfigurationSaving={Enabled=true,FolderName="PD_V23",FileName="cfg"},
+        Name="Project Delta v25", LoadingTitle="olliE's bench",
+        LoadingSubtitle="Loot v5 · Glow ESP · No-trash filter · v25",
+        ConfigurationSaving={Enabled=true,FolderName="PD_V25",FileName="cfg"},
         Discord={Enabled=false}, KeySystem=false,
     })
 
@@ -1516,7 +1668,7 @@ if Rayfield then
     ET:CreateSlider({Name="Max Distance",   Range={50,1500},    Increment=50, CurrentValue=300, Flag="B_DistMax",
         Callback=function(v) CFG.B_RenderDist=v end})
 
-    ET:CreateSection("Loot v3 — Mine-bright · Pulse rings")
+    ET:CreateSection("Loot v5 — Proximity bright · Glow · No trash")
     ET:CreateToggle({Name="Loot ESP",       CurrentValue=true,  Flag="L_ESP",    Callback=function(v) CFG.LootESP=v end})
     ET:CreateSlider({Name="Max Distance",   Range={50,1000},    Increment=25, CurrentValue=250, Flag="L_DistMax",
         Callback=function(v) CFG.L_RenderDist=v end})
@@ -1586,12 +1738,12 @@ if Rayfield then
         Callback=function(v) CFG.StaffProtection=v end})
 
     Rayfield:Notify({
-        Title="Project Delta v23",
-        Content="Loot v3: mine-bright · pulse rings · text bg · NPC+ · Loot+",
+        Title="Project Delta v25",
+        Content="Loot v5: glow ESP · trash filter · full wiki loot · no icons",
         Duration=5,
     })
 end
 
 table.insert(CONN, LP.OnTeleport:Connect(function()
-    pcall(function() getgenv().PD_V23_DESTROY() end)
+    pcall(function() getgenv().PD_V25_DESTROY() end)
 end))
