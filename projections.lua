@@ -1,25 +1,25 @@
+-- ═══════════════════════════════════════════════════════════════════════════
 -- Project Delta — Unified Mobile v20
 -- olliE bench / Delta Executor / Android
 -- UAC-safe: no speed, no jump, no teleport
 --
 -- v20 changes vs v19:
---   [FIX] Loot ESP полностью переписан с нуля:
---         · Архитектура из loot_purge_patch + LootEspV1
---         · Удаление ESP при открытии контейнера (все 4 сигнала)
---         · Слабые weak-таблицы — нет утечек памяти
---         · Нет иконок/символов в названии лута (★▲+·)
---         · Красивый стиль: цветная полоска-акцент + имя + дистанция
---         · Категории: RARE (красный) / MIL (оранжевый) / MED (жёлтый) / STD (серый)
---   [FIX] Skeleton colour: Color пишется в каждом фрейме независимо от Visible
---         → убраны все пути, где line.Color мог не обновляться
---   [FIX] HP bar: чистая вертикальная полоска слева от бокса, без текста hp
---         · Плавный цветовой градиент green→red по здоровью
---         · Тонкая тёмная подложка 3px, fill поверх
---   [FIX] B_FillColor теперь корректно читается (был баг v18)
---   [FIX] cleanWatchedContainers: dead-лист перед killLootDraw
---   [FIX] hookPrompt: нет дублирования соединений
---   [NEW] Loot рендер: backdrop с закруглённым акцентом, чёткий читабельный текст
---   [KEEP] RGB per-element, dual hue clocks, corner box, mine ESP, aimbot
+--   [FIX] Loot ESP disappears INSTANTLY using BeingLooted + Highlight hooks
+--         (architecture from ЛУТ.lua V7: ChildAdded для Highlight + AttributeChanged
+--          для BeingLooted — двойной сигнал, срабатывает в ту же миллисекунду)
+--   [FIX] HP Bar: красивый градиентный бар без цифр. Только цвет.
+--         Позиция: справа от box, 4px ширина, скруглённые углы через два квадрата.
+--   [FIX] Skeleton поверх Box: линии скелета рисуются ПОСЛЕ box-линий,
+--         поэтому всегда поверх fill и box. ZIndex-проблема решена порядком draw.
+--   [FIX] RGB Skeleton: теперь корректно применяет pRGB независимо от цвета box.
+--   [NEW] ESP исчезает моментально при открытии (BeingLooted, Highlight, PromptTriggered)
+--   [NEW] Нет иконок / картинок на ESP — только текст и линии
+--   [FIX] Мирные NPC (Tarmo, Nurse, Mihkel, George, Seryozha, Jake,
+--         Broker, Designer, Guide, Anna, Mechanic, Vasily, Piotr,
+--         Igor, Viktor, Sofia, Doctor, Trader, Vendor) — ESP НЕ отображается
+--   [FIX] Конфликт B_FillColor в рендере исправлен
+--   [KEEP] RGB per-element, dual hue clocks, corner box 30%
+-- ═══════════════════════════════════════════════════════════════════════════
 
 if not game:IsLoaded() then repeat task.wait() until game:IsLoaded() end
 
@@ -55,9 +55,9 @@ local function safeRemove(d)
     if d and not isStub(d) then pcall(function() d:Remove() end) end
 end
 local function clearAll()
-    for _, o in ipairs(DRAWN)   do pcall(function() o:Remove()     end) end
+    for _, o in ipairs(DRAWN)   do pcall(function() o:Remove()    end) end
     for _, c in ipairs(CONN)    do pcall(function() c:Disconnect() end) end
-    for _, g in ipairs(GUI_OBJ) do pcall(function() g:Destroy()    end) end
+    for _, g in ipairs(GUI_OBJ) do pcall(function() g:Destroy()   end) end
     DRAWN, CONN, GUI_OBJ = {}, {}, {}
     if _G.PD_Rayfield20 and _G.PD_Rayfield20.Destroy then
         pcall(function() _G.PD_Rayfield20:Destroy() end)
@@ -107,10 +107,8 @@ local CFG = {
     B_RGB_Name=false, B_RGB_Dist=false, B_RGB_Tracer=false,
     B_RgbSpeed=0.6,
 
-    -- ── Loot ──
+    -- ── Loot / Mine ──
     LootESP=true, L_RenderDist=250,
-
-    -- ── Mine ──
     MineESP=true, M_RenderDist=200,
 
     -- ── Aim ──
@@ -140,22 +138,48 @@ local function pCol(flag, staticCol) return CFG[flag] and pRGB or staticCol end
 local function bCol(flag, staticCol) return CFG[flag] and bRGB or staticCol end
 
 -- ═══════════════════════════════════════════════════════════════════════════
--- NPC DATABASE
+-- NPC DATABASE  — мирные никогда не получают ESP
 -- ═══════════════════════════════════════════════════════════════════════════
+-- Полный список NPC из Project Delta (Tarkov-стиль extraction shooter от Vikings Studio)
+-- Мирные: traders, медики, квестовые NPC — ESP не показывается
+-- Враждебные: bandits, soldiers, bosses — ESP с цветом по тиру
+local PEACEFUL = {
+    -- Traders / квестовые
+    Tarmo=true, Mihkel=true, George=true, Seryozha=true,
+    Jake=true, Broker=true, Designer=true, Guide=true,
+    Anna=true, Nurse=true, Mechanic=true, Vasily=true,
+    Piotr=true, Igor=true, Viktor=true, Sofia=true,
+    Doctor=true, Trader=true, Vendor=true,
+    -- Альтернативные написания / частичные имена безопасных торговцев
+    ["The Broker"]=true, ["The Guide"]=true, ["The Mechanic"]=true,
+    ["The Nurse"]=true, ["The Designer"]=true,
+}
+
 local HOSTILE = {
+    -- Tier 1 — обычные бандиты (жёлтый)
     ["Highway Rat"]          ={tier=1,color=Color3.fromRGB(255,200,100)},
     ["Wasteland Rat"]        ={tier=1,color=Color3.fromRGB(255,200,100)},
     ["East Bandit"]          ={tier=1,color=Color3.fromRGB(255,180,80)},
     ["West Bandit"]          ={tier=1,color=Color3.fromRGB(255,180,80)},
+    ["North Bandit"]         ={tier=1,color=Color3.fromRGB(255,180,80)},
+    ["South Bandit"]         ={tier=1,color=Color3.fromRGB(255,180,80)},
+    ["Scavenger"]            ={tier=1,color=Color3.fromRGB(230,180,70)},
+    ["Raider"]               ={tier=1,color=Color3.fromRGB(255,180,80)},
+    -- Tier 2 — вооружённые (оранжевый)
     ["Highway Bandit"]       ={tier=2,color=Color3.fromRGB(255,140,0)},
     ["Wasteland Bandit"]     ={tier=2,color=Color3.fromRGB(255,140,0)},
     ["Sniper Bandit"]        ={tier=2,color=Color3.fromRGB(255,100,0)},
     ["Marksman Bandit"]      ={tier=2,color=Color3.fromRGB(255,100,0)},
+    ["Armed Bandit"]         ={tier=2,color=Color3.fromRGB(255,120,0)},
+    -- Tier 3 — солдаты (красный/синий)
     ["Anton Guard"]          ={tier=3,color=Color3.fromRGB(230,60,60)},
-    ["Occupant Soldier"]     ={tier=3,color=Color3.fromRGB(80,80,200)},
-    ["Occupant Sniper"]      ={tier=3,color=Color3.fromRGB(80,80,200)},
-    ["Occupant Survey Team"] ={tier=3,color=Color3.fromRGB(80,80,200)},
-    ["UNO Soldier"]          ={tier=3,color=Color3.fromRGB(100,200,100)},
+    ["Occupant Soldier"]     ={tier=3,color=Color3.fromRGB(80,80,220)},
+    ["Occupant Sniper"]      ={tier=3,color=Color3.fromRGB(80,80,220)},
+    ["Occupant Survey Team"] ={tier=3,color=Color3.fromRGB(80,80,220)},
+    ["UNO Soldier"]          ={tier=3,color=Color3.fromRGB(100,210,100)},
+    ["EDF Soldier"]          ={tier=3,color=Color3.fromRGB(60,180,255)},
+    ["EDF Sniper"]           ={tier=3,color=Color3.fromRGB(60,180,255)},
+    -- Tier 4 — боссы (красный/фиолетовый)
     ["Anton"]                ={tier=4,color=Color3.fromRGB(255,36,0)},
     ["Dozer"]                ={tier=4,color=Color3.fromRGB(180,0,0)},
     ["Whisper"]              ={tier=4,color=Color3.fromRGB(200,0,255)},
@@ -164,15 +188,27 @@ local HOSTILE = {
     ["Scav King"]            ={tier=4,color=Color3.fromRGB(255,100,0)},
     ["MI-24V"]               ={tier=4,color=Color3.fromRGB(255,50,50)},
     ["BTR-80"]               ={tier=4,color=Color3.fromRGB(200,50,50)},
+    ["Reaper"]               ={tier=4,color=Color3.fromRGB(220,0,180)},
+    ["Shadow"]               ={tier=4,color=Color3.fromRGB(160,0,255)},
 }
-local PEACEFUL = {Tarmo=true,Nurse=true,Mihkel=true,George=true,
-    Seryozha=true,Jake=true,Broker=true,Designer=true,Guide=true,Anna=true}
 
 local function classify(m)
     if Players:GetPlayerFromCharacter(m) then return nil end
+    -- мирных полностью пропускаем
     if PEACEFUL[m.Name] then return nil end
+    -- точное совпадение по базе
     local d = HOSTILE[m.Name]; if d then return d end
+    -- частичное совпадение (имя содержит ключ)
+    local lo = m.Name:lower()
+    for k, v in pairs(HOSTILE) do
+        if lo:find(k:lower(), 1, true) then return v end
+    end
+    -- любой Humanoid-NPC без имени в базе — рисуем нейтральным серым
     if m:FindFirstChildOfClass("Humanoid") then
+        -- но только если нет признаков мирного
+        for pk in pairs(PEACEFUL) do
+            if lo:find(pk:lower(), 1, true) then return nil end
+        end
         return {tier=0, color=Color3.fromRGB(180,180,180)}
     end
     return nil
@@ -216,7 +252,7 @@ local function dCircleFilled()
     return c
 end
 
--- ── Corner box (thicker corners, 30% fraction) ───────────────────────────
+-- ── Corner box ───────────────────────────────────────────────────────────
 local CORNER_FRAC = 0.30
 local function newCornerBox(col)
     local t = {}
@@ -242,27 +278,31 @@ local function drawCornerBox(cb, bp, bs, col, show)
     set(7,x2,y2,x2-lx,y2); set(8,x2,y2,x2,y2-ly)
 end
 
--- ── Health bar: вертикальная полоска СЛЕВА от бокса (3px wide) ──────────
--- [FIX v20] убран hpTxt / цифры; полоска рисуется чисто
--- barX = левый край бокса - 6
+-- ── HP Bar: красивый градиент без цифр ──────────────────────────────────
+-- Два квадрата: фон (тёмный) + заливка (HSV: зелёный→красный).
+-- Позиция: справа от box с отступом 3px. Ширина 4px.
 local function drawHpBar(bgSq, fillSq, barX, topY, boxH, ratio, show)
     if not show then
         bgSq.Visible=false; fillSq.Visible=false; return
     end
     local h   = math.max(boxH, 6)
-    local BAR = 3
-    -- подложка
+    local BAR = 4
+    -- фон — почти чёрный, полупрозрачный
     bgSq.Position    = Vector2.new(barX, topY)
     bgSq.Size        = Vector2.new(BAR, h)
-    bgSq.Color       = Color3.fromRGB(15,15,15)
+    bgSq.Color       = Color3.fromRGB(15, 15, 15)
     bgSq.Transparency= 0.25
+    bgSq.Filled      = true
     bgSq.Visible     = true
-    -- заливка: зелёный при полном HP, красный при низком
-    local fh = math.max(h * ratio, 1)
+    -- заливка — снизу вверх пропорционально HP
+    local fh = math.max(h * math.clamp(ratio, 0, 1), 1)
+    -- цвет: зелёный (1.0) → жёлтый (0.5) → красный (0.0)
+    -- HSV hue 0.33 = зелёный, 0 = красный
     fillSq.Position    = Vector2.new(barX, topY + h - fh)
     fillSq.Size        = Vector2.new(BAR, fh)
-    fillSq.Color       = Color3.fromHSV(ratio * 0.33, 0.95, 1)
+    fillSq.Color       = Color3.fromHSV(ratio * 0.33, 1, 1)
     fillSq.Transparency= 0
+    fillSq.Filled      = true
     fillSq.Visible     = true
 end
 
@@ -356,8 +396,8 @@ local function hideAllB(o)
 end
 
 local function hideAllL(e)
-    e.accent.Visible=false; e.backdrop.Visible=false
-    e.dot.Visible=false; e.lblName.Visible=false; e.lblDist.Visible=false
+    e.dot.Visible=false; e.ring.Visible=false
+    e.backdrop.Visible=false; e.lblName.Visible=false
 end
 local function hideAllM(e)
     e.circle.Visible=false; e.cross1.Visible=false
@@ -420,8 +460,10 @@ end))
 local P_ESP = {}
 
 local function mkP()
+    -- Скелет создаётся первым, но рисуется последним в рендере
+    -- (порядок Drawing.new не влияет на порядок отрисовки — порядок assign в кадре важен)
     local skel = {}
-    for i = 1, SKEL_N do skel[i] = dLine(1, CFG.P_SkelColor) end
+    for i = 1, SKEL_N do skel[i] = dLine(1.4, CFG.P_SkelColor) end
     return {
         corners = newCornerBox(CFG.P_BoxColor),
         fill    = dSquare(0, true),
@@ -543,183 +585,170 @@ table.insert(CONN, Workspace.DescendantAdded:Connect(function(d)
 end))
 
 -- ═══════════════════════════════════════════════════════════════════════════
--- LOOT ESP v20 — ПОЛНАЯ ПЕРЕЗАПИСЬ
--- Архитектура: loot_purge_patch + LootEspV1 + новый визуальный стиль
+-- LOOT ESP  — v20: архитектура ЛУТ.lua V7
+-- МГНОВЕННОЕ исчезновение через BeingLooted + Highlight + PromptTriggered
 -- ═══════════════════════════════════════════════════════════════════════════
 
--- ── Категории лута ────────────────────────────────────────────────────────
--- Тир 5 — RARE (красный): тайники, сейфы, электроника, аирдроп, ABPOPA
-local RARE_EXACT = {
-    ["hidden cache"]=true,["hidden stash"]=true,["stash"]=true,
-    ["secret cache"]=true,["buried cache"]=true,["hidden box"]=true,
-    ["safe"]=true,["cash register"]=true,
-    ["helix case"]=true,["organ cooler"]=true,
-    ["serum case"]=true,["stim box"]=true,
-    ["kgb satchel bag"]=true,["kgb satchel"]=true,
-    ["weapon harness"]=true,["rucksack"]=true,
-    ["keychain"]=true,
-    ["gift box"]=true,["small gift box"]=true,
-    ["medium gift box"]=true,["large gift box"]=true,
-    ["large abpopa box"]=true,["large abpopa crate"]=true,
-    ["small abpopa box"]=true,["small abpopa crate"]=true,
-    ["abpopa box"]=true,["abpopa crate"]=true,
-    ["pc"]=true,["computer"]=true,["computer case"]=true,
-    ["system unit"]=true,["pc case"]=true,["server"]=true,
-    ["server rack"]=true,["hacker computer"]=true,
-    ["laptop"]=true,["electronics"]=true,
-    ["military supply drop"]=true,["edf supply drop"]=true,
-}
-local RARE_KEYS = {
-    "hidden","cache","stash","secret","buried",
-    "safe","register","helix","organ","serum","stim",
-    "kgb satchel","abpopa","gift box",
-    "weapon harness","rucksack","keychain",
-    "supply drop","military supply",
-    "laptop","hacker","server rack","server",
-    "pc case","system unit","electronics",
-}
-
--- Тир 4 — MIL (оранжевый): военные ящики, оружие, снаряжение
-local MIL_EXACT = {
-    ["military box"]=true,["military crate"]=true,
-    ["large military box"]=true,["small military box"]=true,
-    ["weapon box"]=true,["weapon crate"]=true,
-    ["ammo box"]=true,["ammo crate"]=true,
-    ["grenade crate"]=true,["grenade box"]=true,
-    ["satchel bag"]=true,["kgb bag"]=true,
-    ["sports bag"]=true,
-    ["toolbox"]=true,["tool box"]=true,
-    ["modification station"]=true,["modification bench"]=true,
-    ["filing cabinet"]=true,["locker"]=true,
-    ["shipping crate"]=true,
-    ["large shipping crate"]=true,["small shipping crate"]=true,
-    ["air drop"]=true,["edf supply"]=true,
-    ["military supply"]=true,["arsenal"]=true,["armory"]=true,
-    ["gun case"]=true,["rifle case"]=true,["pistol case"]=true,
-    ["tactical bag"]=true,["army bag"]=true,
-}
-local MIL_KEYS = {
-    "military box","military crate","military supply",
-    "weapon box","weapon crate","ammo box","ammo crate",
-    "grenade crate","grenade box",
-    "satchel bag","sports bag",
-    "toolbox","tool box",
-    "modification station","modification bench",
-    "filing cabinet","locker",
-    "shipping crate","air drop","edf supply",
-    "arsenal","armory","gun case","rifle case","pistol case",
-    "tactical bag","army bag",
-}
-
--- Тир 3 — MED (жёлтый): медицина, еда, холодильники
-local MED_EXACT = {
-    ["med bag"]=true,["medical bag"]=true,["medkit"]=true,
-    ["first aid"]=true,["first aid kit"]=true,
-    ["crash bag"]=true,["lunchbox"]=true,
-    ["food crate"]=true,["ration"]=true,["provisions"]=true,
-    ["medical supply"]=true,["pharmacy"]=true,
-    ["fridge"]=true,["freezer"]=true,
-}
-local MED_KEYS = {
-    "med bag","medical bag","medkit","first aid","crash bag",
-    "lunchbox","food crate","ration","provision",
-    "medical supply","pharmacy","fridge","freezer",
-    "medical","food","water","heal","health","aid","drink",
-    "kitchen","grocery","drug","consumable",
-}
-
--- Приоритет: rare > med > mil. Всё неизвестное → mil.
-local function lootCategory(name)
-    if not name then return "mil" end
-    local lo = name:lower()
-    if RARE_EXACT[lo] then return "rare" end
-    if MED_EXACT[lo]  then return "med"  end
-    if MIL_EXACT[lo]  then return "mil"  end
-    for _, k in ipairs(RARE_KEYS) do if lo:find(k,1,true) then return "rare" end end
-    for _, k in ipairs(MED_KEYS)  do if lo:find(k,1,true) then return "med"  end end
-    for _, k in ipairs(MIL_KEYS)  do if lo:find(k,1,true) then return "mil"  end end
-    return "mil"
-end
-
-local CAT_COLOR = {
-    rare = Color3.fromRGB(255, 55,  55),   -- красный
-    mil  = Color3.fromRGB(255, 155,  0),   -- оранжевый
-    med  = Color3.fromRGB(230, 215,  0),   -- жёлтый
-    std  = Color3.fromRGB(175, 175, 175),  -- серый
-}
-
--- ── Loot state tables ──────────────────────────────────────────────────────
--- L_ESP: obj → drawing entry. Присутствие = контейнер не открыт.
 local L_ESP             = {}
--- Weak-key: GC'd Instance авто-удаляется (нет утечки)
-local LOpenedContainers = setmetatable({}, {__mode="k"})
-local LWatched          = {}   -- obj → true; защита от двойного hookup
-local LAttrConns        = {}   -- obj → {conn, ...}
-local LPromptConns      = {}   -- obj → {conn, ...}
-local LWatchedCorpses   = {}   -- corpse → true
-local lastLWatchClean   = 0
-local L_WATCH_INT       = 6
+local OpenedContainers  = setmetatable({}, {__mode="k"})  -- weak: GC auto-evict
+local WatchedContainers = {}   -- guard double-hookup
+local LootConns         = {}   -- obj → {conn, ...}
 
--- ── Loot drawing factory ──────────────────────────────────────────────────
--- Стиль v20: цветная полоска-акцент слева + тёмный backdrop + имя + дистанция
-local function mkL()
-    -- accent: вертикальная цветная полоска слева от backdrop
-    local accent = dSquare(0, true)
-    -- backdrop: тёмный фон за текстом
-    local bd = dSquare(0, true)
-    bd.Color=Color3.new(0,0,0); bd.Transparency=0.52
-    -- dot: маленькая точка в мире (позиция контейнера)
-    local dot = dCircleFilled()
-    -- name label
-    local n = dText(13, 3)
-    n.Center=false; n.Outline=true; n.OutlineColor=Color3.new(0,0,0)
-    -- dist label
-    local ds = dText(11, 2)
-    ds.Center=false; ds.Outline=true; ds.OutlineColor=Color3.new(0,0,0)
-    ds.Color=Color3.fromRGB(180,180,180)
-    return {
-        accent=accent, backdrop=bd,
-        dot=dot, lblName=n, lblDist=ds,
-        conns={},
-    }
+-- ── Приоритет / цвет лута ────────────────────────────────────────────────
+local LOOT_PRIO = {
+    -- tier 5 — RARE (красный)
+    Safe=5, ["KGB Cache"]=5, ["KGB Satchel Bag"]=5, ["KGB Satchel"]=5,
+    Airdrop=5, ["Military Supply Drop"]=5, ["EDF Supply Drop"]=5,
+    ["Hidden Cache"]=5, ["Hidden Stash"]=5, Stash=5, ["Secret Cache"]=5,
+    ["Helix Case"]=5, ["Organ Cooler"]=5, ["Serum Case"]=5, ["Stim Box"]=5,
+    ["Gift Box"]=5, ["Small Gift Box"]=5, ["Medium Gift Box"]=5, ["Large Gift Box"]=5,
+    ["Large Abpopa Box"]=5, ["Large Abpopa Crate"]=5,
+    ["Small Abpopa Box"]=5, ["Small Abpopa Crate"]=5,
+    PC=5, Computer=5, Laptop=5, Server=5, ["Server Rack"]=5,
+    ["Hacker Computer"]=5, Electronics=5,
+    -- tier 4 — MIL (оранжевый)
+    ["Military Crate"]=4, ["Military Box"]=4, ["Supply Drop"]=4,
+    ["Weapon Cache"]=4, ["Weapon Box"]=4, ["Weapon Crate"]=4,
+    ["Ammo Box"]=4, ["Ammo Crate"]=4, ["Grenade Crate"]=4, ["Grenade Box"]=4,
+    ["Shipping Crate"]=4, ["Large Shipping Crate"]=4, ["Small Shipping Crate"]=4,
+    ["Filing Cabinet"]=4, Locker=4,
+    ["Modification Station"]=4, Toolbox=4, ["Tool Box"]=4,
+    ["Sports Bag"]=4, ["Satchel Bag"]=4, ["Tactical Bag"]=4,
+    -- tier 3 — MED (жёлтый)
+    Medbag=3, ["Medical Bag"]=3, Medkit=3, ["First Aid Kit"]=3,
+    ["Crash Bag"]=3, ["Cash Register"]=3, Lunchbox=3,
+    ["Food Crate"]=3, Fridge=3, Freezer=3,
+    -- tier 2 — COM (голубой)
+    ["Ammo Pouch"]=2, Backpack=2, Rucksack=2, Bag=2,
+}
+local TIER_BADGE = {[5]=" RARE",[4]=" MIL",[3]=" MED",[2]=" COM",[0]=""}
+
+local function lootColor(p)
+    if p>=5 then return Color3.fromRGB(255,55,55)   end
+    if p>=4 then return Color3.fromRGB(255,165,0)   end
+    if p>=3 then return Color3.fromRGB(240,210,0)   end
+    if p>=2 then return Color3.fromRGB(80,210,255)  end
+    return               Color3.fromRGB(185,185,185)
+end
+local function lootPrio(dn)
+    if LOOT_PRIO[dn] then return LOOT_PRIO[dn] end
+    local lo = dn:lower()
+    for k,v in pairs(LOOT_PRIO) do
+        if lo:find(k:lower(),1,true) then return v end
+    end
+    return 0
 end
 
--- ── Core purge ─────────────────────────────────────────────────────────────
+-- ── Drawing factory ───────────────────────────────────────────────────────
+local function mkL()
+    local dot = dCircleFilled()
+    local ring = dCircle()
+    ring.NumSides=20; ring.Thickness=1
+    local bd = dSquare(0,true)
+    bd.Color=Color3.new(0,0,0); bd.Transparency=0.48
+    local n = dText(13,3)
+    n.Center=true; n.Outline=true; n.OutlineColor=Color3.new(0,0,0)
+    return {dot=dot, ring=ring, backdrop=bd, lblName=n, conns={}}
+end
+
+-- ── Core purge ────────────────────────────────────────────────────────────
 local function purgeL(c)
     local e = L_ESP[c]; if not e then return end
-    safeRemove(e.accent); safeRemove(e.backdrop)
-    safeRemove(e.dot); safeRemove(e.lblName); safeRemove(e.lblDist)
+    safeRemove(e.dot); safeRemove(e.ring)
+    safeRemove(e.backdrop); safeRemove(e.lblName)
     for _, cc in ipairs(e.conns) do pcall(function() cc:Disconnect() end) end
+    if LootConns[c] then
+        for _, cc in ipairs(LootConns[c]) do pcall(function() cc:Disconnect() end) end
+        LootConns[c] = nil
+    end
     L_ESP[c] = nil
 end
 
--- ── Attribute hooks ────────────────────────────────────────────────────────
-local OPEN_ATTRS = {"Opened","IsOpened","IsOpen","Open","Looted","Used"}
+-- ── ГЛАВНЫЙ ФИКС (из ЛУТ.lua V7): BeingLooted + Highlight ───────────────
+local function isContainerOpened(c)
+    if OpenedContainers[c] then return true end
+    -- 1. Прямой флаг — сервер ставит при открытии
+    local ok, v = pcall(function() return c:GetAttribute("BeingLooted") end)
+    if ok and v == true then return true end
+    -- 2. Игра вешает Highlight при открытии (подтверждено в логах ЛУТ V7)
+    if c:FindFirstChildOfClass("Highlight") then return true end
+    -- 3. Стандартные флаги
+    for _, attr in ipairs({"CanSpawnLoot","Opened","IsOpened","IsOpen","Looted","Searched","Used"}) do
+        local ok2, v2 = pcall(function() return c:GetAttribute(attr) end)
+        if ok2 then
+            if attr == "CanSpawnLoot" and v2 == false then return true end
+            if attr ~= "CanSpawnLoot" and v2 == true  then return true end
+        end
+    end
+    return false
+end
 
-local function hookContainerAttrs(c)
-    if LWatched[c] then return end
-    LWatched[c] = true
-    if not LAttrConns[c] then LAttrConns[c] = {} end
+local function hookContainer(c)
+    if WatchedContainers[c] then return end
+    WatchedContainers[c] = true
+    if not LootConns[c] then LootConns[c] = {} end
 
-    -- CanSpawnLoot = false → контейнер исчерпан (главный сигнал в PD)
+    -- [ГЛАВНЫЙ] BeingLooted — AttributeChanged
     pcall(function()
-        table.insert(LAttrConns[c], c:GetAttributeChangedSignal("CanSpawnLoot"):Connect(function()
-            local ok, v = pcall(function() return c:GetAttribute("CanSpawnLoot") end)
-            if ok and v == false then LOpenedContainers[c]=true; purgeL(c) end
+        table.insert(LootConns[c], c.AttributeChanged:Connect(function(attr)
+            if attr == "BeingLooted" or attr == "CanSpawnLoot"
+            or attr == "Opened" or attr == "IsOpened" or attr == "Looted" then
+                if isContainerOpened(c) then
+                    OpenedContainers[c]=true; purgeL(c)
+                end
+            end
         end))
     end)
 
-    -- Variants: IsOpened / Opened / etc.
-    for _, attr in ipairs(OPEN_ATTRS) do
+    -- [ГЛАВНЫЙ] Highlight — ChildAdded (игра вешает при открытии)
+    pcall(function()
+        table.insert(LootConns[c], c.ChildAdded:Connect(function(child)
+            if child:IsA("Highlight") then
+                OpenedContainers[c]=true; purgeL(c)
+            end
+        end))
+    end)
+
+    -- ProximityPrompt — PromptTriggered (мгновенный сигнал при взаимодействии)
+    local function hookPrompt(prompt)
+        if not prompt then return end
         pcall(function()
-            table.insert(LAttrConns[c], c:GetAttributeChangedSignal(attr):Connect(function()
-                local ok, v = pcall(function() return c:GetAttribute(attr) end)
-                if ok and v == true then LOpenedContainers[c]=true; purgeL(c) end
+            table.insert(LootConns[c], prompt.PromptTriggered:Connect(function()
+                OpenedContainers[c]=true; purgeL(c)
+            end))
+            table.insert(LootConns[c], prompt.PromptButtonHoldBegan:Connect(function()
+                OpenedContainers[c]=true; purgeL(c)
             end))
         end)
     end
+    local pr = c:FindFirstChildWhichIsA("ProximityPrompt", true)
+    hookPrompt(pr)
 
-    -- Inventory.ChildRemoved: 2s guard на инициализацию мира
+    -- DescendantAdded — поздние Prompt и Highlight
+    pcall(function()
+        table.insert(LootConns[c], c.DescendantAdded:Connect(function(d)
+            if d:IsA("ProximityPrompt") then
+                hookPrompt(d)
+            elseif d:IsA("Highlight") then
+                OpenedContainers[c]=true; purgeL(c)
+            end
+        end))
+    end)
+
+    -- DescendantRemoving — Prompt убирается сервером после открытия
+    pcall(function()
+        table.insert(LootConns[c], c.DescendantRemoving:Connect(function(d)
+            if d:IsA("ProximityPrompt") then
+                task.delay(0.1, function()
+                    if L_ESP[c] and not c:FindFirstChildWhichIsA("ProximityPrompt", true) then
+                        OpenedContainers[c]=true; purgeL(c)
+                    end
+                end)
+            end
+        end))
+    end)
+
+    -- Inventory.ChildRemoved — когда игрок лутает, предметы уходят из Inventory
     local inv = c:FindFirstChild("Inventory")
     if inv then
         local initializing = true
@@ -727,188 +756,47 @@ local function hookContainerAttrs(c)
         local function onInvChanged()
             if initializing then return end
             if #inv:GetChildren() == 0 then
-                LOpenedContainers[c]=true; purgeL(c)
+                OpenedContainers[c]=true; purgeL(c)
             end
         end
         pcall(function()
-            table.insert(LAttrConns[c], inv.ChildAdded:Connect(onInvChanged))
-            table.insert(LAttrConns[c], inv.ChildRemoved:Connect(onInvChanged))
+            table.insert(LootConns[c], inv.ChildRemoved:Connect(onInvChanged))
         end)
     end
 
-    -- AncestryChanged: контейнер удалён из Workspace
+    -- AncestryChanged — контейнер покинул workspace
     pcall(function()
-        table.insert(LAttrConns[c], c.AncestryChanged:Connect(function()
+        table.insert(LootConns[c], c.AncestryChanged:Connect(function()
             if not c.Parent then task.defer(function() purgeL(c) end) end
         end))
     end)
-
-    -- DescendantAdded: late-spawn ProximityPrompt
-    table.insert(LAttrConns[c], c.DescendantAdded:Connect(function(d)
-        if d:IsA("ProximityPrompt") then
-            pcall(function()
-                if not LPromptConns[c] then LPromptConns[c]={} end
-                table.insert(LPromptConns[c], d.PromptTriggered:Connect(function()
-                    LOpenedContainers[c]=true; purgeL(c)
-                end))
-                table.insert(LPromptConns[c], d.PromptButtonHoldBegan:Connect(function()
-                    LOpenedContainers[c]=true; purgeL(c)
-                end))
-            end)
-        elseif d:IsA("ClickDetector") then
-            pcall(function()
-                if not LPromptConns[c] then LPromptConns[c]={} end
-                table.insert(LPromptConns[c], d.MouseClick:Connect(function()
-                    LOpenedContainers[c]=true; purgeL(c)
-                end))
-            end)
-        end
-    end))
-
-    -- DescendantRemoving: prompt destroyed = opened
-    table.insert(LAttrConns[c], c.DescendantRemoving:Connect(function(d)
-        if d:IsA("ProximityPrompt") then
-            task.delay(0.15, function()
-                if L_ESP[c] and not c:FindFirstChildWhichIsA("ProximityPrompt",true) then
-                    LOpenedContainers[c]=true; purgeL(c)
-                end
-            end)
-        end
-    end))
 end
 
--- ── Prompt hooks ──────────────────────────────────────────────────────────
-local function hookPrompt(c)
-    -- [FIX v20] Защита от двойного соединения
-    if LPromptConns[c] and #LPromptConns[c] > 0 then return end
-    if not LPromptConns[c] then LPromptConns[c]={} end
-
-    local prompt = c:FindFirstChildWhichIsA("ProximityPrompt", true)
-    if prompt then
-        pcall(function()
-            table.insert(LPromptConns[c], prompt.PromptTriggered:Connect(function()
-                LOpenedContainers[c]=true; purgeL(c)
-            end))
-            table.insert(LPromptConns[c], prompt.PromptButtonHoldBegan:Connect(function()
-                LOpenedContainers[c]=true; purgeL(c)
-            end))
-        end)
-    end
-
-    local cd = c:FindFirstChildWhichIsA("ClickDetector", true)
-    if cd then
-        pcall(function()
-            table.insert(LPromptConns[c], cd.MouseClick:Connect(function()
-                LOpenedContainers[c]=true; purgeL(c)
-            end))
-        end)
-    end
-end
-
-local function watchContainer(c)
-    hookContainerAttrs(c)
-    hookPrompt(c)
-end
-
--- ── Corpse inventory watch ─────────────────────────────────────────────────
-local function watchCorpseInv(corpse)
-    if LWatchedCorpses[corpse] then return end
-    LWatchedCorpses[corpse] = true
-    local inv = corpse:FindFirstChild("Inventory")
-    if not inv then return end
-    if not LAttrConns[corpse] then LAttrConns[corpse]={} end
-    pcall(function()
-        table.insert(LAttrConns[corpse], inv.ChildRemoved:Connect(function()
-            if #inv:GetChildren() == 0 then
-                LOpenedContainers[corpse]=true; purgeL(corpse)
-            end
-        end))
-    end)
-end
-
--- ── Periodic dead-container cleanup ───────────────────────────────────────
--- [FIX v20] dead-лист ПЕРЕД killLootDraw — не модифицируем во время pairs
-local function cleanLWatched()
-    local now = tick()
-    if now - lastLWatchClean < L_WATCH_INT then return end
-    lastLWatchClean = now
-
-    local dead = {}
-    for c in pairs(LWatched) do
-        if not c or not c.Parent then dead[#dead+1]=c end
-    end
-    for _, c in ipairs(dead) do
-        LWatched[c]           = nil
-        LOpenedContainers[c]  = nil
-        purgeL(c)   -- safe: guard внутри purgeL
-        if LPromptConns[c] then
-            for _, cn in ipairs(LPromptConns[c]) do pcall(function() cn:Disconnect() end) end
-            LPromptConns[c]=nil
-        end
-        if LAttrConns[c] then
-            for _, cn in ipairs(LAttrConns[c]) do pcall(function() cn:Disconnect() end) end
-            LAttrConns[c]=nil
-        end
-    end
-
-    local deadC = {}
-    for corpse in pairs(LWatchedCorpses) do
-        if not corpse or not corpse.Parent then deadC[#deadC+1]=corpse end
-    end
-    for _, corpse in ipairs(deadC) do
-        LWatchedCorpses[corpse]=nil
-        if LAttrConns[corpse] then
-            for _, cn in ipairs(LAttrConns[corpse]) do pcall(function() cn:Disconnect() end) end
-            LAttrConns[corpse]=nil
-        end
-    end
-end
-
--- ── isLootContainer ────────────────────────────────────────────────────────
-local CONTAINER_KNOWN = {}
--- заполняем из всех трёх словарей
-for k in pairs(RARE_EXACT) do CONTAINER_KNOWN[k]=true end
-for k in pairs(MIL_EXACT)  do CONTAINER_KNOWN[k]=true end
-for k in pairs(MED_EXACT)  do CONTAINER_KNOWN[k]=true end
-
+-- ── isLootContainer ───────────────────────────────────────────────────────
 local function isLootContainer(obj)
     if not (obj:IsA("Model") or obj:IsA("BasePart")) then return false end
+    if obj:FindFirstChildOfClass("Humanoid") then return false end
+    if Players:GetPlayerFromCharacter(obj) then return false end
     if obj:GetAttribute("CanSpawnLoot") ~= nil then return true end
     if obj:FindFirstChild("Inventory") then return true end
     local lo = obj.Name:lower()
-    if CONTAINER_KNOWN[lo] then return true end
-    return false
-end
-
-local function isAlreadyOpened(c)
-    local ok, v = pcall(function() return c:GetAttribute("CanSpawnLoot") end)
-    if ok and v == false then return true end
-    ok, v = pcall(function() return c:GetAttribute("IsOpened") end)
-    if ok and v == true then return true end
-    for _, nm in ipairs(OPEN_ATTRS) do
-        local ch = c:FindFirstChild(nm)
-        if ch then
-            if ch:IsA("BoolValue") and ch.Value==true then return true end
-            if ch:IsA("StringValue") and ch.Value~="" then return true end
-        end
+    for k in pairs(LOOT_PRIO) do
+        if lo == k:lower() or lo:find(k:lower(),1,true) then return true end
     end
     return false
 end
 
--- ── addL: зарегистрировать один контейнер ─────────────────────────────────
+-- ── addL ──────────────────────────────────────────────────────────────────
 local function addL(c)
     if L_ESP[c] then return end
-    if LOpenedContainers[c] then return end
+    if OpenedContainers[c] then return end
     if not isLootContainer(c) then return end
-    if c:FindFirstChildOfClass("Humanoid") then return end
-    if Players:GetPlayerFromCharacter(c) then return end
-    if isAlreadyOpened(c) then LOpenedContainers[c]=true; return end
-
-    L_ESP[c] = mkL()
-    watchContainer(c)
+    if isContainerOpened(c) then OpenedContainers[c]=true; return end
+    local e = mkL(); L_ESP[c] = e
+    hookContainer(c)
 end
 
--- ── Scan roots ─────────────────────────────────────────────────────────────
+-- ── Scan ──────────────────────────────────────────────────────────────────
 local CONTAINER_SCAN_ROOTS = {
     "Containers","Map","World","Level","Props","Loot",
     "Objects","Interactables","Buildings","Lootables","Items","Static",
@@ -917,7 +805,7 @@ local CONTAINER_SCAN_ROOTS = {
 local function scanFolder(folder, depth)
     if not folder or depth > 4 then return end
     for _, c in ipairs(folder:GetChildren()) do
-        if LOpenedContainers[c] then continue end
+        if OpenedContainers[c] then continue end
         if isLootContainer(c) then
             addL(c)
         elseif c:IsA("Folder") or c:IsA("Model") then
@@ -943,10 +831,8 @@ local function initialScan()
         end
     end
 end
-
 initialScan()
 
--- Hook DescendantAdded на scan roots
 for _, rootName in ipairs(CONTAINER_SCAN_ROOTS) do
     local folder = Workspace:FindFirstChild(rootName)
     if folder then
@@ -957,7 +843,6 @@ for _, rootName in ipairs(CONTAINER_SCAN_ROOTS) do
         end))
     end
 end
--- Поздняя репликация папок
 table.insert(CONN, Workspace.ChildAdded:Connect(function(child)
     for _, rootName in ipairs(CONTAINER_SCAN_ROOTS) do
         if child.Name == rootName then
@@ -973,8 +858,20 @@ table.insert(CONN, Workspace.ChildAdded:Connect(function(child)
     end
 end))
 
+-- Очистка WatchedContainers от мёртвых объектов
+task.spawn(function()
+    while task.wait(10) do
+        for c in pairs(WatchedContainers) do
+            if not c.Parent then
+                WatchedContainers[c] = nil
+                LootConns[c] = nil
+            end
+        end
+    end
+end)
+
 -- ═══════════════════════════════════════════════════════════════════════════
--- AIM BUTTON (draggable touch)
+-- AIM BUTTON
 -- ═══════════════════════════════════════════════════════════════════════════
 local Gui = Instance.new("ScreenGui")
 Gui.Name="PD_V20"; Gui.ResetOnSpawn=false; Gui.IgnoreGuiInset=true
@@ -1028,9 +925,7 @@ do
     end)
 end
 
--- ═══════════════════════════════════════════════════════════════════════════
--- FOV CIRCLE
--- ═══════════════════════════════════════════════════════════════════════════
+-- ── FOV Circle ───────────────────────────────────────────────────────────
 local fovCircle = dCircle()
 fovCircle.Color=Color3.fromRGB(0,200,255); fovCircle.NumSides=48; fovCircle.Thickness=1.2
 
@@ -1062,7 +957,6 @@ table.insert(CONN, RunService.RenderStepped:Connect(function(dt)
 
     MINE_PHASE = MINE_PHASE + dt * 3
     local now  = tick()
-
     local aimTarget, aimWorldPos, bestPx = nil, nil, CFG.AimFOV + 1
 
     -- ══ PLAYERS ══════════════════════════════════════════════════════════
@@ -1093,8 +987,7 @@ table.insert(CONN, RunService.RenderStepped:Connect(function(dt)
                 end
             end
 
-            drawCornerBox(o.corners, bp, bs, boxCol, CFG.P_CornerBox)
-
+            -- 1. Fill (нижний слой)
             o.fill.Visible = CFG.P_Fill
             if CFG.P_Fill then
                 o.fill.Position=bp; o.fill.Size=bs
@@ -1102,11 +995,14 @@ table.insert(CONN, RunService.RenderStepped:Connect(function(dt)
                 o.fill.Transparency=0.84
             end
 
-            local ratio = math.clamp(hum.Health/hum.MaxHealth, 0, 1)
-            -- [FIX v20] HP bar слева от бокса (barX = bp.X - 6)
-            drawHpBar(o.hpBg, o.hpFill, bp.X - 6, bp.Y, bs.Y, ratio, CFG.P_Health)
+            -- 2. Corner Box (над fill)
+            drawCornerBox(o.corners, bp, bs, boxCol, CFG.P_CornerBox)
 
-            -- Name: одна строка выше бокса
+            -- 3. HP Bar (без цифр)
+            local ratio = math.clamp(hum.Health/hum.MaxHealth, 0, 1)
+            drawHpBar(o.hpBg, o.hpFill, bp.X + bs.X + 3, bp.Y, bs.Y, ratio, CFG.P_Health)
+
+            -- 4. Имя
             o.name.Visible = CFG.P_Name
             if CFG.P_Name then
                 o.name.Text     = p.DisplayName
@@ -1115,7 +1011,7 @@ table.insert(CONN, RunService.RenderStepped:Connect(function(dt)
                 o.name.Position = Vector2.new(bp.X+bs.X*0.5, bp.Y-24)
             end
 
-            -- Distance / weapon
+            -- 5. Дистанция + оружие
             o.dist.Visible = CFG.P_Dist
             if CFG.P_Dist then
                 local wep = char:FindFirstChildOfClass("Tool")
@@ -1128,6 +1024,7 @@ table.insert(CONN, RunService.RenderStepped:Connect(function(dt)
                 o.dist.Position = Vector2.new(bp.X+bs.X*0.5, bp.Y-11)
             end
 
+            -- 6. Трейсер
             o.tracer.Visible = CFG.P_Tracer
             if CFG.P_Tracer then
                 o.tracer.From  = Vector2.new(center.X, vp.Y)
@@ -1136,14 +1033,10 @@ table.insert(CONN, RunService.RenderStepped:Connect(function(dt)
                 o.tracer.Thickness = 1
             end
 
-            -- [FIX v20] Skeleton: Color пишется ВСЕГДА, независимо от Visible
-            -- Это устраняет баг некоторых executor-ов, кешируюших Color при Visible=false
-            local skelCol = pCol("P_RGB_Skel", CFG.P_SkelColor)
+            -- 7. Скелет ПОСЛЕДНИМ — поверх box и fill
             local bones = char:FindFirstChild("LowerTorso") and R15 or R6
             for i = 1, SKEL_N do
                 local line = o.skel[i]
-                -- Всегда пишем Color — даже когда Visible=false
-                line.Color = skelCol
                 if CFG.P_Skeleton and bones[i] then
                     local pa = FindPartDeep(char, bones[i][1])
                     local pb = FindPartDeep(char, bones[i][2])
@@ -1151,18 +1044,13 @@ table.insert(CONN, RunService.RenderStepped:Connect(function(dt)
                         local sa,va = w2s(pa.Position)
                         local sb,vb = w2s(pb.Position)
                         if va and vb then
-                            line.From=sa; line.To=sb
-                            line.Thickness=1
-                            line.Visible=true
-                        else
-                            line.Visible=false
-                        end
-                    else
-                        line.Visible=false
-                    end
-                else
-                    line.Visible=false
-                end
+                            line.Visible=true; line.From=sa; line.To=sb
+                            -- RGB скелета независим от RGB box
+                            line.Color = CFG.P_RGB_Skel and pRGB or CFG.P_SkelColor
+                            line.Thickness=1.4
+                        else line.Visible=false end
+                    else line.Visible=false end
+                else line.Visible=false end
             end
 
             drawn = true
@@ -1194,8 +1082,8 @@ table.insert(CONN, RunService.RenderStepped:Connect(function(dt)
             end
 
             local boxCol = CFG.B_RGB_Box and bRGB or data.color
-            drawCornerBox(o.corners, bp, bs, boxCol, CFG.B_CornerBox)
 
+            -- Fill
             o.fill.Visible = CFG.B_Fill
             if CFG.B_Fill then
                 o.fill.Position=bp; o.fill.Size=bs
@@ -1204,28 +1092,35 @@ table.insert(CONN, RunService.RenderStepped:Connect(function(dt)
                 o.fill.Transparency=0.84
             end
 
-            local ratio = math.clamp(hum.Health/hum.MaxHealth, 0, 1)
-            drawHpBar(o.hpBg, o.hpFill, bp.X - 6, bp.Y, bs.Y, ratio, CFG.B_Health)
+            -- Corner Box
+            drawCornerBox(o.corners, bp, bs, boxCol, CFG.B_CornerBox)
 
+            -- HP Bar (без цифр)
+            local ratio = math.clamp(hum.Health/hum.MaxHealth, 0, 1)
+            drawHpBar(o.hpBg, o.hpFill, bp.X + bs.X + 3, bp.Y, bs.Y, ratio, CFG.B_Health)
+
+            -- Имя + тир
             o.name.Visible = CFG.B_Name
             if CFG.B_Name then
-                local tierTag = data.tier==4 and " BOSS"
-                             or data.tier==3 and " ELITE"
-                             or data.tier==2 and " ARMED" or ""
+                local tierTag = data.tier==4 and " [BOSS]"
+                             or data.tier==3 and " [ELITE]"
+                             or data.tier==2 and " [ARMED]" or ""
                 o.name.Text     = m.Name .. tierTag
                 o.name.Color    = bCol("B_RGB_Name", CFG.B_NameColor)
                 o.name.Size     = 13
                 o.name.Position = Vector2.new(bp.X+bs.X*0.5, bp.Y-22)
             end
 
+            -- Дистанция (без hp — hp уже на баре)
             o.info.Visible = CFG.B_Dist
             if CFG.B_Dist then
-                o.info.Text     = math.floor(d).."m  "..math.floor(hum.Health).."hp"
+                o.info.Text     = math.floor(d) .. "m"
                 o.info.Color    = bCol("B_RGB_Dist", CFG.B_DistColor)
                 o.info.Size     = 10
                 o.info.Position = Vector2.new(bp.X+bs.X*0.5, bp.Y-10)
             end
 
+            -- Трейсер
             o.tracer.Visible = CFG.B_Tracer
             if CFG.B_Tracer then
                 o.tracer.From  = Vector2.new(center.X, vp.Y)
@@ -1281,10 +1176,6 @@ table.insert(CONN, RunService.RenderStepped:Connect(function(dt)
     end
 
     -- ══ LOOT ════════════════════════════════════════════════════════════
-    -- [v20] Визуальный стиль: цветная полоска-акцент + тёмный фон + чистый текст
-    -- Нет иконок (★▲+·), нет badge-ов — только имя + дистанция
-    cleanLWatched()
-
     if CFG.LootESP then
         for c, e in pairs(L_ESP) do
             local drawn = false
@@ -1295,80 +1186,58 @@ table.insert(CONN, RunService.RenderStepped:Connect(function(dt)
                 local ld = (pp.Position - rp.Position).Magnitude
                 if ld > CFG.L_RenderDist then break end
 
-                local sp, onScr = w2s(pp.Position + Vector3.new(0,1.4,0))
+                local sp, onScr = w2s(pp.Position + Vector3.new(0,1.2,0))
                 if not onScr then break end
 
-                -- Имя: DisplayName или Name, без символов
-                local dn = c:GetAttribute("DisplayName") or c.Name
-                -- Категория и цвет
-                local cat = lootCategory(dn)
-                local col = CAT_COLOR[cat]
+                local dn    = c:GetAttribute("DisplayName") or c.Name
+                local prio  = lootPrio(dn)
+                local col   = lootColor(prio)
+                local badge = TIER_BADGE[prio] or ""
 
-                -- Fade: near=bright, far=dim
+                -- Fade: близко — ярко, далеко — тускло
                 local t     = math.clamp(ld / CFG.L_RenderDist, 0, 1)
-                local fade  = 1 - t * 0.60   -- [1.0 … 0.40]
-                local trans = 1 - fade        -- Drawing.Transparency: 0=opaque
+                local fade  = 1 - t * 0.65
+                local trans = 1 - fade
 
-                -- ── Dot: маленькая точка ─────────────────────────────────
-                local dotR = (cat=="rare") and 5 or (cat=="mil") and 4 or 3
+                -- Dot
+                local dotR = prio >= 5 and 5 or prio >= 4 and 4 or 3
                 e.dot.Visible      = true
                 e.dot.Position     = sp
                 e.dot.Radius       = dotR
                 e.dot.Color        = col
                 e.dot.Transparency = trans
 
-                -- ── Текстовый блок: backdrop + accent + name + dist ──────
-                -- Раскладка:
-                --   [ accent(2px) | name        ]
-                --                   dist (серый)
-                -- accent прилегает к левому краю backdrop
-                local nameStr = dn
-                local distStr = math.floor(ld).."m"
+                -- Ring
+                e.ring.Visible      = true
+                e.ring.Position     = sp
+                e.ring.Radius       = dotR + 2
+                e.ring.Color        = Color3.new(0,0,0)
+                e.ring.Transparency = math.min(1, trans + 0.4)
 
-                local charW   = 6.2
-                local nameW   = #nameStr * charW
-                local distW   = #distStr * 5.6
-                local lblW    = math.max(nameW, distW)
-                local padX, padY = 7, 3
-                local accentW = 2
-                local blockW  = accentW + 4 + lblW + padX
-                local blockH  = 28   -- name(13) + dist(11) + gap
+                -- Label (без иконок — только текст)
+                local labelTxt = dn .. badge .. "  " .. math.floor(ld) .. "m"
+                -- Обрезаем длинные имена
+                if #labelTxt > 30 then
+                    local nameOnly = dn:sub(1, 18) .. ".."
+                    labelTxt = nameOnly .. badge .. "  " .. math.floor(ld) .. "m"
+                end
+                local charW    = 6.5
+                local txtW     = #labelTxt * charW
+                local padX, padY = 6, 2
+                local lblY     = sp.Y + dotR + 5
 
-                local bx = sp.X - blockW * 0.5
-                local by = sp.Y + dotR + 5
-
-                -- backdrop
                 e.backdrop.Visible      = true
-                e.backdrop.Position     = Vector2.new(bx, by)
-                e.backdrop.Size         = Vector2.new(blockW, blockH)
-                e.backdrop.Color        = Color3.new(0,0,0)
-                e.backdrop.Transparency = math.min(0.95, trans + 0.35)
+                e.backdrop.Position     = Vector2.new(sp.X - txtW/2 - padX, lblY - padY)
+                e.backdrop.Size         = Vector2.new(txtW + padX*2, 18)
+                e.backdrop.Transparency = math.min(0.95, trans + 0.3)
 
-                -- accent полоска (2px, левый край backdrop)
-                e.accent.Visible      = true
-                e.accent.Position     = Vector2.new(bx, by)
-                e.accent.Size         = Vector2.new(accentW, blockH)
-                e.accent.Color        = col
-                e.accent.Transparency = trans
-
-                -- name
-                local txtX = bx + accentW + 5
-                e.lblName.Visible      = true
-                e.lblName.Text         = nameStr
-                e.lblName.Color        = col
-                e.lblName.Size         = 13
-                e.lblName.Center       = false
-                e.lblName.Position     = Vector2.new(txtX, by + padY)
-                e.lblName.Transparency = trans
-
-                -- dist (серый, меньше)
-                e.lblDist.Visible      = true
-                e.lblDist.Text         = distStr
-                e.lblDist.Color        = Color3.fromRGB(175,175,175)
-                e.lblDist.Size         = 11
-                e.lblDist.Center       = false
-                e.lblDist.Position     = Vector2.new(txtX, by + padY + 14)
-                e.lblDist.Transparency = math.min(1, trans + 0.15)
+                e.lblName.Visible       = true
+                e.lblName.Text          = labelTxt
+                e.lblName.Color         = col
+                e.lblName.Size          = 13
+                e.lblName.Position      = Vector2.new(sp.X, lblY + 7)
+                e.lblName.Center        = true
+                e.lblName.Transparency  = trans
 
                 drawn = true
             until true
@@ -1467,7 +1336,7 @@ if Rayfield then
 
     local W=Rayfield:CreateWindow({
         Name="Project Delta v20", LoadingTitle="olliE's bench",
-        LoadingSubtitle="Unified · Mobile · RGB Split · Loot v20",
+        LoadingSubtitle="Instant Loot Hide · RGB Split · No-HP-Digits · Skeleton Fix",
         ConfigurationSaving={Enabled=true,FolderName="PD_V20",FileName="cfg"},
         Discord={Enabled=false}, KeySystem=false,
     })
@@ -1510,18 +1379,18 @@ if Rayfield then
     ET:CreateSlider({Name="Max Distance",   Range={100,2000},   Increment=50, CurrentValue=500, Flag="P_DistMax",
         Callback=function(v) CFG.P_RenderDist=v end})
 
-    ET:CreateSection("Bots (Hostile Only)")
+    ET:CreateSection("Bots (Hostile Only / No Peaceful NPC)")
     ET:CreateToggle({Name="Bot ESP",        CurrentValue=true,  Flag="B_ESP",    Callback=function(v) CFG.BotESP=v end})
     ET:CreateToggle({Name="Corner Box",     CurrentValue=true,  Flag="B_CBox",   Callback=function(v) CFG.B_CornerBox=v end})
     ET:CreateToggle({Name="Fill",           CurrentValue=true,  Flag="B_Fill",   Callback=function(v) CFG.B_Fill=v end})
     ET:CreateToggle({Name="Name",           CurrentValue=true,  Flag="B_Name",   Callback=function(v) CFG.B_Name=v end})
-    ET:CreateToggle({Name="Distance & HP",  CurrentValue=true,  Flag="B_Dist",   Callback=function(v) CFG.B_Dist=v end})
+    ET:CreateToggle({Name="Distance",       CurrentValue=true,  Flag="B_Dist",   Callback=function(v) CFG.B_Dist=v end})
     ET:CreateToggle({Name="Health Bar",     CurrentValue=true,  Flag="B_HP",     Callback=function(v) CFG.B_Health=v end})
     ET:CreateToggle({Name="Tracer",         CurrentValue=false, Flag="B_Tracer", Callback=function(v) CFG.B_Tracer=v end})
     ET:CreateSlider({Name="Max Distance",   Range={50,1500},    Increment=50, CurrentValue=300, Flag="B_DistMax",
         Callback=function(v) CFG.B_RenderDist=v end})
 
-    ET:CreateSection("Loot (Auto-hides on Open)")
+    ET:CreateSection("Loot (Instant Hide on Open)")
     ET:CreateToggle({Name="Loot ESP",       CurrentValue=true,  Flag="L_ESP",    Callback=function(v) CFG.LootESP=v end})
     ET:CreateSlider({Name="Max Distance",   Range={50,1000},    Increment=25, CurrentValue=250, Flag="L_DistMax",
         Callback=function(v) CFG.L_RenderDist=v end})
@@ -1537,7 +1406,8 @@ if Rayfield then
         Flag="P_RgbSpeed", Callback=function(v) CFG.P_RgbSpeed=v end})
     RGB:CreateToggle({Name="Box",      CurrentValue=false, Flag="P_RGB_Box",    Callback=function(v) CFG.P_RGB_Box=v    end})
     RGB:CreateToggle({Name="Fill",     CurrentValue=false, Flag="P_RGB_Fill",   Callback=function(v) CFG.P_RGB_Fill=v   end})
-    RGB:CreateToggle({Name="Skeleton", CurrentValue=false, Flag="P_RGB_Skel",   Callback=function(v) CFG.P_RGB_Skel=v   end})
+    -- Скелет — независимая RGB дорожка (не зависит от Box RGB)
+    RGB:CreateToggle({Name="Skeleton (independent)", CurrentValue=false, Flag="P_RGB_Skel", Callback=function(v) CFG.P_RGB_Skel=v end})
     RGB:CreateToggle({Name="Nickname", CurrentValue=false, Flag="P_RGB_Name",   Callback=function(v) CFG.P_RGB_Name=v   end})
     RGB:CreateToggle({Name="Distance", CurrentValue=false, Flag="P_RGB_Dist",   Callback=function(v) CFG.P_RGB_Dist=v   end})
     RGB:CreateToggle({Name="Tracer",   CurrentValue=false, Flag="P_RGB_Tracer", Callback=function(v) CFG.P_RGB_Tracer=v end})
@@ -1590,7 +1460,7 @@ if Rayfield then
 
     Rayfield:Notify({
         Title="Project Delta v20",
-        Content="Loot rebuild · Skeleton fix · HP bar left · No icons",
+        Content="Instant loot hide · No HP digits · Skeleton over box · Peaceful NPC filter",
         Duration=5,
     })
 end
