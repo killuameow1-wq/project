@@ -47,16 +47,25 @@ local UserInputService = game:GetService("UserInputService")
 local LP         = Players.LocalPlayer
 local Camera     = Workspace.CurrentCamera
 
+-- Executor environment: use ENV when available, otherwise fall back to _G.
+local ENV = _G or {}
+if type(getgenv) == "function" then
+    local envOk, genv = pcall(getgenv)
+    if envOk and type(genv) == "table" then
+        ENV = genv
+    end
+end
+
 -- ── single-instance guard ────────────────────────────────────────────────
 for _, ver in ipairs({"V23","V24","V25","V26","V27","V28","V29"}) do
     local kl = "PD_"..ver.."_LOADED"
     local kd = "PD_"..ver.."_DESTROY"
-    if getgenv()[kl] then
-        pcall(function() getgenv()[kd]() end)
+    if ENV[kl] then
+        pcall(function() ENV[kd]() end)
         task.wait(0.3)
     end
 end
-getgenv().PD_V29_LOADED = true
+ENV.PD_V29_LOADED = true
 
 local CONN, DRAWN, GUI_OBJ = {}, {}, {}
 local SESSION_START = tick()
@@ -68,8 +77,18 @@ local function stub() return setmetatable({}, STUB_MT) end
 local function isStub(d) return getmetatable(d) == STUB_MT end
 
 local function safeDraw(class)
-    local ok, obj = pcall(Drawing.new, class)
-    if ok and obj then table.insert(DRAWN, obj); return obj end
+    local drawingApi = Drawing
+    if type(drawingApi) ~= "table" or type(drawingApi.new) ~= "function" then
+        return stub()
+    end
+
+    local ok, obj = pcall(function()
+        return drawingApi.new(class)
+    end)
+    if ok and obj then
+        table.insert(DRAWN, obj)
+        return obj
+    end
     return stub()
 end
 local function safeRemove(d)
@@ -93,9 +112,9 @@ local function clearAll()
 end
 
 for _, ver in ipairs({"V23","V24","V25","V26","V27","V28","V29"}) do
-    getgenv()["PD_"..ver.."_DESTROY"] = function()
+    ENV["PD_"..ver.."_DESTROY"] = function()
         clearAll()
-        getgenv()["PD_"..ver.."_LOADED"] = false
+        ENV["PD_"..ver.."_LOADED"] = false
     end
 end
 
@@ -3068,7 +3087,7 @@ end))
 
 -- ── Teleport cleanup ─────────────────────────────────────────────────────
 table.insert(CONN, LP.OnTeleport:Connect(function()
-    pcall(function() getgenv().PD_V29_DESTROY() end)
+    pcall(function() ENV.PD_V29_DESTROY() end)
 end))
 
 -- ── Startup toast ─────────────────────────────────────────────────────────
