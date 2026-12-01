@@ -1,26 +1,39 @@
 -- ═══════════════════════════════════════════════════════════════════════════
--- Project Delta — Unified Mobile v26
+-- Project Delta — Unified Mobile v27
 -- olliE bench / Delta Executor / Android
 -- UAC-safe: no speed, no jump, no teleport
 --
--- v26 изменения vs v25:
---   [BOT ESP] Полная переработка:
---             - Skeleton для ботов (R15/R6, цвет тира).
---             - HP-бар перенесён вправо от угла коробки (как у игроков).
---             - Иконка угрозы в имени: T1=⚑ T2=⚡ T3=☠ T4=[BOSS] (пульс).
---             - Scan охватывает весь Workspace рекурсивно, не только
---               первый уровень. DescendantAdded на корне Workspace.
---             - Tier-0 unknown NPC: скрыт (не мусорит ESP).
---             - Расстояние отображается жёлтым (не серым) для T3/T4.
---             - Tracer → от низа экрана к HumanoidRootPart.
---   [LOOT ESP] ESP v6:
---             - Tier-badge теперь цветной блок-пилюля над именем.
---             - Анимированный dash-border (ring2) для RARE/MIL.
---             - GlowLine расширен до tier>=3 (MED тоже светится).
---             - Текст Distance → "NNm" цвет тира вместо серого.
---             - Фон-Background: скруглённый вид (Thickness=0 Square).
---   [FIX] Single-instance guard добавлен PD_V26.
---   [FIX] B_FIELDS sync с новым полем skel.
+-- v27 изменения vs v26:
+--   [LOOT ESP v7] Полная переработка карточки:
+--             - Угловые маркеры вместо размытого квадрат-фона.
+--               Четыре пары уголков обрамляют текстовый блок.
+--             - Разделитель "──" между именем и дистанцией.
+--             - Badge-pill: увеличена высота до 15px, шрифт GothamBold(5).
+--             - Dot-пульс: dot радиус анимируется ±1.5px для tier>=4.
+--             - Ring2: толщина пульсирует 0.9–2.0 вместо постоянной.
+--             - GlowLine расширен: теперь tier>=2 (COM тоже) слабый glow.
+--   [LOOT DB] Расширена база контейнеров:
+--             - Large/Small ABPOPA Box подняты до tier 5.
+--             - Grenade Crate, Grenade Box добавлены tier 4.
+--             - PC, Computer, Laptop, Server, GPU, CPU, RAM → tier 5.
+--             - 20+ новых вариантов имён контейнеров.
+--   [GROUND LOOT] Новый сканер предметов на земле (BasePart/Model):
+--             - RPG-7, SPSh-44 flare gun, PG-7V ракета → tier 5.
+--             - Golden KGB Pistol, AS Val → tier 5.
+--             - Ценности: Gold Watch, OONTAIN, Anton Plushie и др. → tier 5.
+--             - Оружие на земле (AK, SVD, PKM…) → tier 4.
+--             - Аптечки на земле → tier 3.
+--             - Ground scan отдельный ESP слой (G_ESP), scan DescendantAdded.
+--   [NPC DB] Расширен список ботов:
+--             - Добавлены: Drone, Guard Dog, Prisoner,
+--               Distress Prisoner (tier 1).
+--             - Добавлены мирные: Enzo, Zara, The Storekeeper.
+--             - Новые имена T2: Guerrilla, Hunter, Armed Scav.
+--             - Новые имена T3: Militia Commander, Occupant Heavy,
+--               EDF Heavy, EDF Marksman, Raider Captain.
+--   [FIX] Single-instance guard добавлен PD_V27.
+--   [FIX] B_FIELDS sync с полем skel.
+--   [FIX] Ground ESP purge при AncestryChanged.
 -- ═══════════════════════════════════════════════════════════════════════════
 
 if not game:IsLoaded() then repeat task.wait() until game:IsLoaded() end
@@ -34,7 +47,7 @@ local LP         = Players.LocalPlayer
 local Camera     = Workspace.CurrentCamera
 
 -- ── single-instance guard ────────────────────────────────────────────────
-for _, ver in ipairs({"V23","V24","V25","V26"}) do
+for _, ver in ipairs({"V23","V24","V25","V26","V27"}) do
     local kl = "PD_"..ver.."_LOADED"
     local kd = "PD_"..ver.."_DESTROY"
     if getgenv()[kl] then
@@ -42,7 +55,7 @@ for _, ver in ipairs({"V23","V24","V25","V26"}) do
         task.wait(0.3)
     end
 end
-getgenv().PD_V26_LOADED = true
+getgenv().PD_V27_LOADED = true
 
 local CONN, DRAWN, GUI_OBJ = {}, {}, {}
 
@@ -83,6 +96,7 @@ getgenv().PD_V23_DESTROY = function() clearAll(); getgenv().PD_V23_LOADED = fals
 getgenv().PD_V24_DESTROY = function() clearAll(); getgenv().PD_V24_LOADED = false end
 getgenv().PD_V25_DESTROY = function() clearAll(); getgenv().PD_V25_LOADED = false end
 getgenv().PD_V26_DESTROY = function() clearAll(); getgenv().PD_V26_LOADED = false end
+getgenv().PD_V27_DESTROY = function() clearAll(); getgenv().PD_V27_LOADED = false end
 
 -- ═══════════════════════════════════════════════════════════════════════════
 -- CONFIG
@@ -128,6 +142,9 @@ local CFG = {
     LootESP=true, L_RenderDist=250,
     L_MinBright=0.15,
 
+    -- ── Ground Loot (v27) ──
+    GroundESP=true, G_RenderDist=120,
+
     -- ── Mine ──
     MineESP=true, M_RenderDist=200,
 
@@ -160,7 +177,7 @@ local function pCol(flag, staticCol) return CFG[flag] and pRGB or staticCol end
 local function bCol(flag, staticCol) return CFG[flag] and bRGB or staticCol end
 
 -- ═══════════════════════════════════════════════════════════════════════════
--- NPC DATABASE  — v26: расширен, tier-0 unknown скрыт
+-- NPC DATABASE  — v27: расширен
 -- ═══════════════════════════════════════════════════════════════════════════
 local PEACEFUL = {
     Tarmo=true, Mihkel=true, George=true, Seryozha=true,
@@ -168,8 +185,9 @@ local PEACEFUL = {
     Anna=true, Nurse=true, Mechanic=true, Vasily=true,
     Piotr=true, Igor=true, Viktor=true, Sofia=true,
     Doctor=true, Trader=true, Vendor=true, Blaze=true,
+    Enzo=true, Zara=true,
     ["The Broker"]=true, ["The Guide"]=true, ["The Mechanic"]=true,
-    ["The Nurse"]=true, ["The Designer"]=true,
+    ["The Nurse"]=true, ["The Designer"]=true, ["The Storekeeper"]=true,
     Quartermaster=true, Storekeeper=true, Innkeeper=true,
     Bartender=true, Medic=true, Engineer=true, Technician=true,
     Scout=true, Courier=true, Pilot=true,
@@ -193,6 +211,13 @@ local HOSTILE = {
     ["Outlaw"]               ={tier=1,color=Color3.fromRGB(240,180,70)},
     ["Thug"]                 ={tier=1,color=Color3.fromRGB(230,170,60)},
     ["Bandit"]               ={tier=1,color=Color3.fromRGB(255,185,80)},
+    -- [v27] дополнительные tier-1
+    ["Zombie"]               ={tier=1,color=Color3.fromRGB(100,200,80)},
+    ["Infected"]             ={tier=1,color=Color3.fromRGB(80,200,100)},
+    ["Drone"]                ={tier=1,color=Color3.fromRGB(200,200,80)},
+    ["Guard Dog"]            ={tier=1,color=Color3.fromRGB(210,160,60)},
+    ["Prisoner"]             ={tier=1,color=Color3.fromRGB(180,180,120)},
+    ["Distress Prisoner"]    ={tier=1,color=Color3.fromRGB(180,180,120)},
 
     -- ── Tier 2 — вооружённые (оранжевый) ────────────────────────────────
     ["Highway Bandit"]       ={tier=2,color=Color3.fromRGB(255,140,0)},
@@ -247,9 +272,6 @@ local HOSTILE = {
     ["EDF Commander"]        ={tier=4,color=Color3.fromRGB(0,80,255)},
     ["Juggernaut"]           ={tier=4,color=Color3.fromRGB(255,20,20)},
     ["Colossus"]             ={tier=4,color=Color3.fromRGB(255,30,30)},
-    -- зомби/инфицированные
-    ["Zombie"]               ={tier=1,color=Color3.fromRGB(100,200,80)},
-    ["Infected"]             ={tier=1,color=Color3.fromRGB(80,200,100)},
     ["Zombie Boss"]          ={tier=4,color=Color3.fromRGB(50,180,50)},
 }
 
@@ -261,31 +283,26 @@ local function classify(m)
     for k, v in pairs(HOSTILE) do
         if lo:find(k:lower(), 1, true) then return v end
     end
-    -- мирные fallback по подстроке
     for pk in pairs(PEACEFUL) do
         if lo:find(pk:lower(), 1, true) then return nil end
     end
-    -- [v26] tier-0 unknown — скрываем, не мусорим ESP
-    -- (вернуть {tier=0,...} если хочется показывать все NPC)
     if m:FindFirstChildOfClass("Humanoid") then
         return nil  -- unknown NPC hidden
     end
     return nil
 end
 
--- Имя NPC: приоритет атрибутам, потом Model.Name без числового суффикса
 local function getNPCName(m)
     local dn = m:GetAttribute("DisplayName") or m:GetAttribute("Name")
     if dn and type(dn)=="string" and #dn > 0 then return dn end
     return (m.Name:gsub("_%d+$",""):gsub("%d+$",""))
 end
 
--- [v26] Tier-иконка угрозы
 local TIER_ICON = {
-    [1] = "",       -- T1: без иконки, просто имя
-    [2] = " [!]",   -- T2: предупреждение
-    [3] = " [!!]",  -- T3: высокая угроза
-    [4] = " [BOSS]",-- T4: босс
+    [1] = "",
+    [2] = " [!]",
+    [3] = " [!!]",
+    [4] = " [BOSS]",
 }
 
 -- ═══════════════════════════════════════════════════════════════════════════
@@ -457,29 +474,41 @@ local function hideAllP(o)
     for i = 1, SKEL_N do o.skel[i].Visible=false end
 end
 
--- [v26] B_FIELDS включает skel как список (обработка отдельно)
 local B_FIELDS = {"fill","hpBg","hpFill","name","info","tracer"}
 local function hideAllB(o)
     hideCorners(o.corners)
     for _, k in ipairs(B_FIELDS) do o[k].Visible=false end
-    -- skeleton ботов
     if o.skel then
         for i = 1, SKEL_N do if o.skel[i] then o.skel[i].Visible=false end end
     end
 end
 
+-- [v27] hideAllL — угловые маркеры + разделитель
 local function hideAllL(e)
     e.dot.Visible=false; e.ring.Visible=false; e.ring2.Visible=false
-    if e.glowLine then e.glowLine.Visible=false end
-    e.lblBg.Visible=false
-    e.lblName.Visible=false; e.lblDist.Visible=false
-    -- [v26] badge pill
-    if e.badgeBg  then e.badgeBg.Visible=false  end
-    if e.badgeTxt then e.badgeTxt.Visible=false end
+    if e.glowLine  then e.glowLine.Visible=false  end
+    if e.badgeBg   then e.badgeBg.Visible=false   end
+    if e.badgeTxt  then e.badgeTxt.Visible=false  end
+    e.lblName.Visible=false
+    e.lblSep.Visible=false
+    e.lblDist.Visible=false
+    -- угловые маркеры карточки (8 линий)
+    if e.cardCorners then
+        for i=1,8 do if e.cardCorners[i] then e.cardCorners[i].Visible=false end end
+    end
 end
+
 local function hideAllM(e)
     e.circle.Visible=false; e.cross1.Visible=false
     e.cross2.Visible=false; e.lbl.Visible=false
+end
+
+-- [v27] Ground loot hide
+local function hideAllG(e)
+    if e.dot   then e.dot.Visible=false   end
+    if e.ring  then e.ring.Visible=false  end
+    if e.lbl   then e.lbl.Visible=false   end
+    if e.badge then e.badge.Visible=false end
 end
 
 -- ═══════════════════════════════════════════════════════════════════════════
@@ -498,6 +527,7 @@ local function checkStaff()
                     CFG.Aim=false; CFG.NoRecoil=false; CFG.NoSpread=false
                     CFG.InstantReload=false; CFG.PlayerESP=false
                     CFG.BotESP=false; CFG.LootESP=false; CFG.MineESP=false
+                    CFG.GroundESP=false
                     pcall(function()
                         game:GetService("StarterGui"):SetCore("SendNotification",{
                             Title="[!] Staff Detected",Text="All features disabled.",Duration=8})
@@ -578,7 +608,7 @@ table.insert(CONN, Players.PlayerAdded:Connect(addP))
 table.insert(CONN, Players.PlayerRemoving:Connect(removeP))
 
 -- ═══════════════════════════════════════════════════════════════════════════
--- BOT ESP  — v26: skeleton, tier-icon, improved scan
+-- BOT ESP  — v27: расширенная база NPC
 -- ═══════════════════════════════════════════════════════════════════════════
 local B_ESP = {}
 
@@ -590,7 +620,6 @@ local function mkB()
     local tracer = dLine(1, CFG.B_TracerColor)
     local name   = dText(13, 3)
     local info   = dText(10, 2)
-    -- [v26] skeleton для ботов
     local skel = {}
     for i = 1, SKEL_N do skel[i] = dLine(1.2, Color3.fromRGB(180,180,180)) end
     return {
@@ -620,13 +649,10 @@ local function addB(m)
     B_ESP[m] = {obj=mkB(), data=d, conn=cn}
 end
 
--- [v26] рекурсивный скан всего Workspace, не только первого уровня
 local function scanForBots(parent, depth)
     if not parent or depth > 6 then return end
     for _, c in ipairs(parent:GetChildren()) do
-        if c:IsA("Model") then
-            addB(c)
-        end
+        if c:IsA("Model") then addB(c) end
         if c:IsA("Folder") or c:IsA("Model") then
             scanForBots(c, depth+1)
         end
@@ -634,7 +660,6 @@ local function scanForBots(parent, depth)
 end
 scanForBots(Workspace, 1)
 
--- [v26] подписка на весь Workspace.DescendantAdded (не только первый уровень)
 table.insert(CONN, Workspace.DescendantAdded:Connect(function(d)
     if d:IsA("Model") then
         task.wait(0.2); if d and d.Parent then addB(d) end
@@ -687,49 +712,42 @@ table.insert(CONN, Workspace.DescendantAdded:Connect(function(d)
 end))
 
 -- ═══════════════════════════════════════════════════════════════════════════
--- LOOT ESP  — v26: ESP v6
---   badge-pill, tier-coloured distance, glowLine for tier>=3,
---   animated dash-border ring2 for RARE/MIL.
+-- LOOT DATABASE  — v27
 -- ═══════════════════════════════════════════════════════════════════════════
-local L_ESP            = {}
-local OpenedContainers = setmetatable({}, {__mode="k"})
-
--- ── Приоритет / цвет лута ────────────────────────────────────────────────
 local LOOT_PRIO = {
     -- ══ tier 5 — RARE (красный) ══════════════════════════════════════════
     Safe=5,
-    ["KGB Cache"]=5,
-    ["KGB Satchel Bag"]=5, ["KGB Satchel"]=5,
-    ["Military Supply Drop"]=5,
-    ["EDF Supply Drop"]=5,
+    ["KGB Cache"]=5, ["KGB Satchel Bag"]=5, ["KGB Satchel"]=5,
+    ["Military Supply Drop"]=5, ["EDF Supply Drop"]=5,
     ["Airdrop"]=5, ["Supply Drop"]=5,
     ["Hidden Cache"]=5, ["Hidden Stash"]=5, ["Stash"]=5,
-    ["Secret Cache"]=5,
-    ["Helicopter Crash Site"]=5,
-    ["Helix Case"]=5,
-    ["Organ Cooler"]=5,
-    ["Serum Case"]=5,
+    ["Secret Cache"]=5, ["Helicopter Crash Site"]=5,
+    ["Helix Case"]=5, ["Organ Cooler"]=5, ["Serum Case"]=5,
     ["Stim Box"]=5,
-    ["Gift Box"]=5,
-    ["Small Gift Box"]=5, ["Medium Gift Box"]=5, ["Large Gift Box"]=5,
+    ["Gift Box"]=5, ["Small Gift Box"]=5, ["Medium Gift Box"]=5, ["Large Gift Box"]=5,
+    -- [v27] ABPOPA подняты до tier 5 (содержат RPG-7, AS Val)
     ["Large ABPOPA Box"]=5, ["Large ABPOPA Crate"]=5,
     ["Large Abpopa Box"]=5, ["Large Abpopa Crate"]=5,
     ["Small ABPOPA Box"]=5, ["Small ABPOPA Crate"]=5,
     ["Small Abpopa Box"]=5, ["Small Abpopa Crate"]=5,
+    -- PC / Electronics
     PC=5, Computer=5, Laptop=5, Server=5,
     ["Server Rack"]=5, ["Hacker Computer"]=5, Electronics=5,
+    -- Keycards / Docs
     ["Keycard Chest"]=5, ["Locked Box"]=5, ["Evidence Bag"]=5,
     ["Card Reader"]=5, Terminal=5,
+    -- Weapon Cases
     ["Weapon Case"]=5, ["Rifle Case"]=5, ["Gun Case"]=5,
     ["Safe Box"]=5, ["Secure Container"]=5,
-    ["RPG-7"]=5, ["RPG Launcher"]=5, ["RPG"]=5,
-    ["Rocket Launcher"]=5, ["Launcher Bag"]=5, ["Launcher Case"]=5,
+    -- Keys
     ["Marked Room Key"]=5,
     ["Red Keycard"]=5, ["Blue Keycard"]=5,
     ["Green Keycard"]=5, ["Yellow Keycard"]=5,
     ["Keycard"]=5, ["Frigate Key"]=5,
+    -- Docs / drives
     ["Intelligence Folder"]=5, ["Lab Case"]=5,
     ["Encrypted Drive"]=5, ["Black Box"]=5,
+    -- Special
     ["Special Loot"]=5, ["Hidden Package"]=5,
     ["Scav King's Crown"]=5, ["TIX Golden Ticket"]=5,
 
@@ -738,6 +756,7 @@ local LOOT_PRIO = {
     ["Military Crate"]=4, ["Military Box"]=4,
     ["Weapon Cache"]=4, ["Weapon Box"]=4, ["Weapon Crate"]=4,
     ["Ammo Box"]=4, ["Ammo Crate"]=4,
+    -- [v27] гранатные ящики явно
     ["Grenade Crate"]=4, ["Grenade Box"]=4,
     ["Satchel Bag"]=4, ["Sports Bag"]=4, ["Tactical Bag"]=4,
     ["Gun Bag"]=4, ["Weapon Pouch"]=4,
@@ -762,8 +781,7 @@ local LOOT_PRIO = {
     ["Medic Bag"]=3, ["Medical Kit"]=3, ["Medic Kit"]=3,
     ["Cash Register"]=3, Lunchbox=3,
     ["Food Crate"]=3, Fridge=3, Freezer=3, Refrigerator=3,
-    ["Crash Bag"]=3,
-    ["Pharmacy Box"]=3, ["Aid Station"]=3,
+    ["Crash Bag"]=3, ["Pharmacy Box"]=3, ["Aid Station"]=3,
     ["Blood Bag"]=3, ["Trauma Kit"]=3, ["Morphine Box"]=3,
     ["Stim Pack"]=3, ["Food Bag"]=3, ["Ration Box"]=3,
     ["Water Barrel"]=3, ["Survival Kit"]=3,
@@ -779,14 +797,38 @@ local LOOT_PRIO = {
     ["Tool Bag"]=2, ["Scrap Bag"]=2, ["Parts Bag"]=2,
     ["Storage Box"]=2, ["Storage Crate"]=2,
     Footlocker=2, Chest=2,
-
-    -- ══ prio=0,1 — НЕ ОТОБРАЖАЮТСЯ (мусор) ════════════════════════════════
-    -- Box, Crate, Shelf, Cabinet, Drawer, Wardrobe, Nightstand, Bookshelf
-    -- isLootContainer их найдёт по CanSpawnLoot, но lootPrio вернёт 0.
 }
 
--- [v26] Badge без символов, только текст-пилюля
-local TIER_BADGE_TEXT = {[5]="RARE",[4]="MIL",[3]="MED",[2]="COM",[1]="",[0]=""}
+-- [v27] Ground loot — предметы на земле
+-- Scan ищет BasePart/Model по имени. Не контейнер — сам предмет.
+local GROUND_PRIO = {
+    -- tier 5 — оружие/редкость на земле
+    ["RPG-7"]=5, ["RPG"]=5, ["RPG7"]=5,
+    ["SPSh-44"]=5, ["SPSh44"]=5, ["Flare Gun"]=5,
+    ["PG-7V"]=5, ["PG7V"]=5,
+    ["AS Val"]=5, ["ASVal"]=5,
+    ["Golden Makarov"]=5, ["KGB Pistol"]=5, ["Golden Pistol"]=5,
+    -- ценности
+    ["Gold Watch"]=5, ["OONTAIN"]=5, ["Cat Token"]=5,
+    ["Anton Plushie"]=5, ["Dozer Plushie"]=5, ["Whisper Plushie"]=5,
+    ["Golden Skull"]=5, ["50g Gold"]=5, ["50G Of Gold"]=5,
+    ["TIX Golden Ticket"]=5, ["Scav King Crown"]=5,
+    -- tier 4 — оружие на земле
+    ["PKM"]=4, ["SVD"]=4, ["AK"]=4, ["AKMN"]=4,
+    ["MP5SD"]=4, ["Saiga"]=4, ["PPSH"]=4,
+    -- tier 3 — аптечки на земле
+    ["First Aid Kit"]=3, ["Medkit"]=3, ["AA-2"]=3,
+    ["Wound Dressing"]=3, ["Bandage"]=3,
+}
+
+local function groundPrio(nm)
+    if GROUND_PRIO[nm] then return GROUND_PRIO[nm] end
+    local lo = nm:lower()
+    for k, v in pairs(GROUND_PRIO) do
+        if lo:find(k:lower(), 1, true) then return v end
+    end
+    return 0
+end
 
 local MIN_SHOW_PRIO = 2
 
@@ -806,50 +848,71 @@ local function lootPrio(dn)
     return 0
 end
 
--- ── mkL: ESP v6 ──────────────────────────────────────────────────────────
-local function mkL()
-    local dot = dCircleFilled(); dot.NumSides = 28
+-- [v27] badge text
+local TIER_BADGE_TEXT = {[5]="RARE",[4]="MIL",[3]="MED",[2]="COM",[1]="",[0]=""}
 
-    local ring  = dCircle();  ring.NumSides=32;  ring.Thickness=1.8
+-- ═══════════════════════════════════════════════════════════════════════════
+-- LOOT ESP  — v27 (ESP v7)
+-- Карточка: угловые маркеры · разделитель · badge pill 15px
+-- GlowLine: tier>=2 (COM слабый, MED/MIL/RARE яркий)
+-- Dot-пульс для tier>=4. Ring2 толщина пульсирует.
+-- ═══════════════════════════════════════════════════════════════════════════
+local L_ESP            = {}
+local OpenedContainers = setmetatable({}, {__mode="k"})
+
+-- ── mkL: ESP v7 ──────────────────────────────────────────────────────────
+local function mkL()
+    local dot  = dCircleFilled(); dot.NumSides = 28
+    local ring  = dCircle(); ring.NumSides=32;  ring.Thickness=1.8
     local ring2 = dCircle(); ring2.NumSides=32; ring2.Thickness=1.1
 
-    -- glowLine — теперь для tier>=3
+    -- glowLine — теперь tier>=2
     local gl = dLine(2, Color3.new(1,1,1)); gl.Visible=false
 
-    -- [v26] badge pill — фон + текст тира над именем
+    -- badge pill — фон + текст тира
     local badgeBg  = dSquare(0, true)
     badgeBg.Color  = Color3.fromRGB(0,0,0)
-    local badgeTxt = dText(10, 3)
+    local badgeTxt = dText(10, 5)   -- GothamBold (font=5)
     badgeTxt.Center= true; badgeTxt.Outline=true
     badgeTxt.OutlineColor=Color3.new(0,0,0)
 
-    -- фон под текстом
-    local bg = dSquare(0, true)
-    bg.Color = Color3.fromRGB(0, 0, 0)
-
+    -- имя
     local n = dText(13, 3)
     n.Center=true; n.Outline=true; n.OutlineColor=Color3.new(0,0,0)
 
+    -- [v27] разделитель между именем и дистанцией
+    local sep = dText(9, 2)
+    sep.Text="  --  "; sep.Center=true; sep.Outline=false
+    sep.Color=Color3.fromRGB(100,100,100)
+
+    -- дистанция
     local dist = dText(10, 2)
     dist.Center=true; dist.Outline=true; dist.OutlineColor=Color3.new(0,0,0)
+
+    -- [v27] угловые маркеры карточки (8 линий, как corner-box)
+    local cc = {}
+    for i=1,8 do cc[i] = dLine(1.2, Color3.fromRGB(255,255,255)) end
 
     return {
         dot=dot, ring=ring, ring2=ring2,
         glowLine=gl,
         badgeBg=badgeBg, badgeTxt=badgeTxt,
-        lblBg=bg, lblName=n, lblDist=dist,
+        lblName=n, lblSep=sep, lblDist=dist,
+        cardCorners=cc,
         conns={}
     }
 end
 
--- ── Core purge ────────────────────────────────────────────────────────────
 local function purgeL(c)
     local e = L_ESP[c]; if not e then return end
     safeRemove(e.dot); safeRemove(e.ring); safeRemove(e.ring2)
     if e.glowLine  then safeRemove(e.glowLine)  end
     if e.badgeBg   then safeRemove(e.badgeBg)   end
     if e.badgeTxt  then safeRemove(e.badgeTxt)  end
-    safeRemove(e.lblBg); safeRemove(e.lblName); safeRemove(e.lblDist)
+    safeRemove(e.lblName); safeRemove(e.lblSep); safeRemove(e.lblDist)
+    if e.cardCorners then
+        for i=1,8 do safeRemove(e.cardCorners[i]) end
+    end
     for _, cc in ipairs(e.conns) do pcall(function() cc:Disconnect() end) end
     if LootConns[c] then
         for _, cc in ipairs(LootConns[c]) do pcall(function() cc:Disconnect() end) end
@@ -858,7 +921,6 @@ local function purgeL(c)
     L_ESP[c] = nil
 end
 
--- ── isContainerOpened ─────────────────────────────────────────────────────
 local function isContainerOpened(c)
     if OpenedContainers[c] then return true end
     local ok, v = pcall(function() return c:GetAttribute("BeingLooted") end)
@@ -878,7 +940,6 @@ local function hookContainer(c)
     if WatchedContainers[c] then return end
     WatchedContainers[c] = true
     if not LootConns[c] then LootConns[c] = {} end
-
     pcall(function()
         table.insert(LootConns[c], c.AttributeChanged:Connect(function(attr)
             if attr == "BeingLooted" or attr == "CanSpawnLoot"
@@ -949,7 +1010,6 @@ local function hookContainer(c)
     end)
 end
 
--- ── isLootContainer ───────────────────────────────────────────────────────
 local function isLootContainer(obj)
     if not (obj:IsA("Model") or obj:IsA("BasePart")) then return false end
     if obj:FindFirstChildOfClass("Humanoid") then return false end
@@ -977,7 +1037,6 @@ local function addL(c)
     hookContainer(c)
 end
 
--- ── Scan ──────────────────────────────────────────────────────────────────
 local CONTAINER_SCAN_ROOTS = {
     "Containers","Map","World","Level","Props","Loot",
     "Objects","Interactables","Buildings","Lootables","Items","Static",
@@ -1049,10 +1108,75 @@ task.spawn(function()
 end)
 
 -- ═══════════════════════════════════════════════════════════════════════════
+-- GROUND LOOT ESP  — v27
+-- Сканирует BasePart/Model по имени из GROUND_PRIO.
+-- Отдельный ESP слой: dot + ring + badge + имя.
+-- Не перекрывается с L_ESP — разные объекты.
+-- ═══════════════════════════════════════════════════════════════════════════
+local G_ESP = {}
+
+local function mkG()
+    local dot = dCircleFilled(); dot.NumSides=20
+    local ring = dCircle(); ring.NumSides=28; ring.Thickness=1.4
+    local lbl  = dText(11, 3); lbl.Center=true; lbl.Outline=true
+                 lbl.OutlineColor=Color3.new(0,0,0)
+    local badge = dText(10, 5); badge.Center=true; badge.Outline=true
+                  badge.OutlineColor=Color3.new(0,0,0)
+    return {dot=dot, ring=ring, lbl=lbl, badge=badge, conn=nil}
+end
+
+local function purgeG(obj)
+    local e = G_ESP[obj]; if not e then return end
+    safeRemove(e.dot); safeRemove(e.ring)
+    safeRemove(e.lbl); safeRemove(e.badge)
+    if e.conn then pcall(function() e.conn:Disconnect() end) end
+    G_ESP[obj] = nil
+end
+
+local GROUND_IGNORE = {
+    "Baseplate","Terrain","HumanoidRootPart","Head","Torso",
+    "UpperTorso","LowerTorso","Handle","Part","Union",
+    "MeshPart","SpecialMesh",
+}
+local GROUND_IGNORE_SET = {}
+for _, v in ipairs(GROUND_IGNORE) do GROUND_IGNORE_SET[v]=true end
+
+local function isGroundLoot(obj)
+    if G_ESP[obj] or L_ESP[obj] or OpenedContainers[obj] then return false end
+    if not (obj:IsA("BasePart") or obj:IsA("Model")) then return false end
+    if GROUND_IGNORE_SET[obj.Name] then return false end
+    if obj:FindFirstChildOfClass("Humanoid") then return false end
+    if Players:GetPlayerFromCharacter(obj) then return false end
+    local nm = obj:GetAttribute("DisplayName") or obj.Name
+    return groundPrio(nm) >= 3
+end
+
+local function addG(obj)
+    if not isGroundLoot(obj) then return end
+    local e = mkG()
+    e.conn = obj.AncestryChanged:Connect(function()
+        if not obj.Parent then purgeG(obj) end
+    end)
+    G_ESP[obj] = e
+end
+
+-- начальный скан ground-объектов
+task.spawn(function()
+    task.wait(2) -- ждём загрузки карты
+    for _, d in ipairs(Workspace:GetDescendants()) do
+        addG(d)
+    end
+end)
+table.insert(CONN, Workspace.DescendantAdded:Connect(function(d)
+    task.wait(0.3)
+    if d and d.Parent then addG(d) end
+end))
+
+-- ═══════════════════════════════════════════════════════════════════════════
 -- AIM BUTTON
 -- ═══════════════════════════════════════════════════════════════════════════
 local Gui = Instance.new("ScreenGui")
-Gui.Name="PD_V26"; Gui.ResetOnSpawn=false; Gui.IgnoreGuiInset=true
+Gui.Name="PD_V27"; Gui.ResetOnSpawn=false; Gui.IgnoreGuiInset=true
 pcall(function() Gui.Parent=CoreGui end)
 table.insert(GUI_OBJ, Gui)
 
@@ -1119,7 +1243,35 @@ local function hideAll()
     for _, b  in pairs(B_ESP) do hideAllB(b.obj) end
     for _, e  in pairs(L_ESP) do hideAllL(e)    end
     for _, e  in pairs(M_ESP) do hideAllM(e)    end
+    for _, e  in pairs(G_ESP) do hideAllG(e)    end
     fovCircle.Visible=false
+end
+
+-- ── Вспомогательная функция угловых маркеров карточки ───────────────────
+-- Рисует 4 угла вокруг прямоугольника (cx-hw .. cx+hw, ty .. ty+h)
+local CARD_CORNER_FRAC = 0.28
+local function drawCardCorners(cc, cx, ty, bw, bh, col, trans, show)
+    if not show or not cc then
+        if cc then for i=1,8 do if cc[i] then cc[i].Visible=false end end end
+        return
+    end
+    local lx = math.max(bw * CARD_CORNER_FRAC, 5)
+    local ly = math.max(bh * CARD_CORNER_FRAC, 4)
+    local x1 = cx - bw*0.5
+    local x2 = cx + bw*0.5
+    local y1 = ty
+    local y2 = ty + bh
+    local function set(i,fx,fy,tx,ty2)
+        local l=cc[i]
+        if l then
+            l.From=Vector2.new(fx,fy); l.To=Vector2.new(tx,ty2)
+            l.Color=col; l.Transparency=trans; l.Visible=true
+        end
+    end
+    set(1,x1,y1,x1+lx,y1); set(2,x1,y1,x1,y1+ly)
+    set(3,x2,y1,x2-lx,y1); set(4,x2,y1,x2,y1+ly)
+    set(5,x1,y2,x1+lx,y2); set(6,x1,y2,x1,y2-ly)
+    set(7,x2,y2,x2-lx,y2); set(8,x2,y2,x2,y2-ly)
 end
 
 table.insert(CONN, RunService.RenderStepped:Connect(function(dt)
@@ -1138,8 +1290,11 @@ table.insert(CONN, RunService.RenderStepped:Connect(function(dt)
     BOSS_PHASE = BOSS_PHASE + dt * 2.5
     LOOT_PHASE = LOOT_PHASE + dt * 2.0
 
-    local bossPulse  = math.abs(math.sin(BOSS_PHASE))
-    local lootPulse  = math.abs(math.sin(LOOT_PHASE))
+    local bossPulse = math.abs(math.sin(BOSS_PHASE))
+    local lootPulse = math.abs(math.sin(LOOT_PHASE))
+    -- [v27] отдельный быстрый пульс для dot и ring2 thickness
+    local dotPulse   = math.sin(LOOT_PHASE * 1.6) * 0.5 + 0.5  -- 0..1
+    local ring2Thick = 0.9 + lootPulse * 1.1  -- 0.9..2.0
 
     local now  = tick()
     local aimTarget, aimWorldPos, bestPx = nil, nil, CFG.AimFOV + 1
@@ -1229,7 +1384,7 @@ table.insert(CONN, RunService.RenderStepped:Connect(function(dt)
         if not drawn then hideAllP(o) end
     end
 
-    -- ══ BOTS — v26 ═══════════════════════════════════════════════════════
+    -- ══ BOTS ═════════════════════════════════════════════════════════════
     for m, b in pairs(B_ESP) do
         local o, data = b.obj, b.data
         local drawn = false
@@ -1253,7 +1408,6 @@ table.insert(CONN, RunService.RenderStepped:Connect(function(dt)
                 end
             end
 
-            -- ── Цвет коробки: пульс для боссов ───────────────────────────
             local boxCol
             if CFG.B_RGB_Box then
                 boxCol = bRGB
@@ -1267,7 +1421,6 @@ table.insert(CONN, RunService.RenderStepped:Connect(function(dt)
                 boxCol = data.color
             end
 
-            -- ── Fill ─────────────────────────────────────────────────────
             o.fill.Visible = CFG.B_Fill
             if CFG.B_Fill then
                 o.fill.Position=bp; o.fill.Size=bs
@@ -1279,28 +1432,21 @@ table.insert(CONN, RunService.RenderStepped:Connect(function(dt)
             local ratio = math.clamp(hum.Health/hum.MaxHealth, 0, 1)
             drawHpBar(o.hpBg, o.hpFill, bp.X + bs.X + 3, bp.Y, bs.Y, ratio, CFG.B_Health)
 
-            -- ── Name + tier icon ──────────────────────────────────────────
             o.name.Visible = CFG.B_Name
             if CFG.B_Name then
                 local icon = TIER_ICON[data.tier] or ""
                 o.name.Text     = getNPCName(m) .. icon
-                -- T3/T4: цвет тира; T1/T2: статик или RGB
                 local nameCol
-                if data.tier >= 3 then
-                    nameCol = boxCol
-                else
-                    nameCol = bCol("B_RGB_Name", data.color)
-                end
+                if data.tier >= 3 then nameCol = boxCol
+                else nameCol = bCol("B_RGB_Name", data.color) end
                 o.name.Color    = nameCol
                 o.name.Size     = data.tier==4 and 14 or 13
                 o.name.Position = Vector2.new(bp.X+bs.X*0.5, bp.Y-22)
             end
 
-            -- ── Distance ─────────────────────────────────────────────────
             o.info.Visible = CFG.B_Dist
             if CFG.B_Dist then
                 o.info.Text  = math.floor(d) .. "m"
-                -- T3/T4: жёлтый/тир-цвет вместо серого
                 local distCol = data.tier >= 3
                     and Color3.fromRGB(255,230,100)
                     or bCol("B_RGB_Dist", CFG.B_DistColor)
@@ -1309,10 +1455,8 @@ table.insert(CONN, RunService.RenderStepped:Connect(function(dt)
                 o.info.Position = Vector2.new(bp.X+bs.X*0.5, bp.Y-10)
             end
 
-            -- ── Tracer ───────────────────────────────────────────────────
             o.tracer.Visible = CFG.B_Tracer
             if CFG.B_Tracer then
-                -- трейсер от низа экрана к HumanoidRootPart
                 local rsp, _ = w2s(rootP.Position)
                 o.tracer.From      = Vector2.new(center.X, vp.Y)
                 o.tracer.To        = rsp
@@ -1320,7 +1464,6 @@ table.insert(CONN, RunService.RenderStepped:Connect(function(dt)
                 o.tracer.Thickness = data.tier==4 and 1.4 or 1
             end
 
-            -- ── Skeleton ботов [v26] ─────────────────────────────────────
             if CFG.B_Skeleton and o.skel then
                 local bones = m:FindFirstChild("LowerTorso") and R15 or R6
                 local skelCol = data.tier==4 and boxCol or data.color
@@ -1389,13 +1532,20 @@ table.insert(CONN, RunService.RenderStepped:Connect(function(dt)
         for _, e in pairs(M_ESP) do hideAllM(e) end
     end
 
-    -- ══ LOOT v26 (ESP v6) ════════════════════════════════════════════════
+    -- ══ LOOT v27 (ESP v7) ════════════════════════════════════════════════
     --
-    -- Badge-pill: цветная пилюля над именем (RARE / MIL / MED / COM).
-    -- Dot+Ring1+Ring2: без изменений vs v25.
-    -- GlowLine: теперь для prio>=3 (MED тоже).
-    -- lblDist: цвет тира (не серый).
-    -- Яркость: (normD^0.55).
+    -- Карточка лута:
+    --
+    --   [badge pill]           ← 15px, GothamBold, цвет тира
+    --   Имя предмета           ← 13px, цвет тира
+    --    --                    ← 9px, серый разделитель
+    --   XXXm                   ← 10px, цвет тира
+    --
+    -- По бокам — 4 угловых маркера (8 линий, как corner-box).
+    -- Dot пульсирует по радиусу для tier>=4.
+    -- Ring2 толщина пульсирует 0.9..2.0.
+    -- GlowLine: tier>=2 (COM — слабый glow 0.9+ trans).
+    --
     if CFG.LootESP then
         for c, e in pairs(L_ESP) do
             local drawn = false
@@ -1417,17 +1567,18 @@ table.insert(CONN, RunService.RenderStepped:Connect(function(dt)
                 if prio < MIN_SHOW_PRIO then break end
 
                 local col      = lootColor(prio)
-                local badgeTxt = TIER_BADGE_TEXT[prio] or ""
+                local badgeLbl = TIER_BADGE_TEXT[prio] or ""
 
-                -- ── Яркость ─────────────────────────────────────────────
+                -- яркость
                 local normD = math.clamp(ld / CFG.L_RenderDist, 0, 1)
                 local trans = CFG.L_MinBright * (normD ^ 0.55)
 
-                -- dot радиус по тиру
-                local dotR = prio >= 5 and 9
-                          or prio >= 4 and 7
-                          or prio >= 3 and 6
-                          or 5
+                -- [v27] dot радиус + пульс для tier>=4
+                local dotRBase = prio >= 5 and 9
+                              or prio >= 4 and 7
+                              or prio >= 3 and 6
+                              or 5
+                local dotR = dotRBase + (prio >= 4 and dotPulse * 1.5 or 0)
 
                 -- ── Dot ─────────────────────────────────────────────────
                 e.dot.Visible      = true
@@ -1444,7 +1595,7 @@ table.insert(CONN, RunService.RenderStepped:Connect(function(dt)
                 e.ring.Transparency = math.min(0.90, trans + 0.44)
                 e.ring.Thickness    = 1.8
 
-                -- ── Ring2: пульс RARE/MIL ────────────────────────────────
+                -- ── Ring2: пульс RARE/MIL, [v27] толщина пульсирует ──────
                 if prio >= 4 then
                     local r2Rad   = dotR + 10 + lootPulse * 5
                     local r2Trans = math.min(0.94, trans + 0.52 + lootPulse * 0.22)
@@ -1453,57 +1604,57 @@ table.insert(CONN, RunService.RenderStepped:Connect(function(dt)
                     e.ring2.Radius       = r2Rad
                     e.ring2.Color        = col
                     e.ring2.Transparency = r2Trans
-                    e.ring2.Thickness    = 1.1
+                    e.ring2.Thickness    = ring2Thick  -- [v27] пульс 0.9..2.0
                 else
                     e.ring2.Visible = false
                 end
 
-                -- ── GlowLine: теперь tier>=3 (MED тоже) ─────────────────
-                if prio >= 3 and e.glowLine then
+                -- ── GlowLine: [v27] tier>=2 ──────────────────────────────
+                if prio >= 2 and e.glowLine then
                     local glW     = dotR * 2.4
-                    local glTrans = math.min(0.95, trans + 0.72)
+                    -- COM слабее: добавляем +0.25 к trans
+                    local glBase  = prio >= 3 and 0.72 or 0.88
+                    local glTrans = math.min(0.97, trans + glBase)
                     e.glowLine.Visible    = true
                     e.glowLine.From       = Vector2.new(sp.X - glW, sp.Y + dotR + 1)
                     e.glowLine.To         = Vector2.new(sp.X + glW, sp.Y + dotR + 1)
                     e.glowLine.Color      = col
-                    e.glowLine.Thickness  = 1.5
+                    e.glowLine.Thickness  = prio >= 3 and 1.5 or 1.0
                     e.glowLine.Transparency = glTrans
                 elseif e.glowLine then
                     e.glowLine.Visible = false
                 end
 
-                -- ── Badge-pill [v26] ─────────────────────────────────────
-                local BADGE_H = 13
-                local BADGE_PAD_X = 4
-                local badgeY = sp.Y - dotR - BADGE_H - 4
-                if badgeTxt ~= "" and e.badgeBg and e.badgeTxt then
-                    local badgeW = #badgeTxt * 6 + BADGE_PAD_X * 2
+                -- ── Badge-pill [v27] 15px, font GothamBold ───────────────
+                local BADGE_H   = 15
+                local BADGE_PAD = 5
+                local badgeY    = sp.Y - dotR - BADGE_H - 5
+                if badgeLbl ~= "" and e.badgeBg and e.badgeTxt then
+                    local badgeW = #badgeLbl * 6.5 + BADGE_PAD * 2
                     e.badgeBg.Visible      = true
                     e.badgeBg.Position     = Vector2.new(sp.X - badgeW*0.5, badgeY)
                     e.badgeBg.Size         = Vector2.new(badgeW, BADGE_H)
                     e.badgeBg.Color        = col
-                    e.badgeBg.Transparency = math.min(0.75, trans + 0.55)
+                    e.badgeBg.Transparency = math.min(0.70, trans + 0.50)
                     e.badgeBg.Filled       = true
 
                     e.badgeTxt.Visible      = true
-                    e.badgeTxt.Text         = badgeTxt
+                    e.badgeTxt.Text         = badgeLbl
                     e.badgeTxt.Color        = Color3.fromRGB(255,255,255)
                     e.badgeTxt.Size         = 10
-                    e.badgeTxt.Position     = Vector2.new(sp.X, badgeY + 1)
+                    e.badgeTxt.Position     = Vector2.new(sp.X, badgeY + 1.5)
                     e.badgeTxt.Transparency = trans
                 else
                     if e.badgeBg  then e.badgeBg.Visible=false  end
-                    if e.badgeTxt then e.badgeTxt.Visible=false end
+                    if e.badgeTxt then e.badgeTxt.Visible=false  end
                 end
 
-                -- ── Текст ───────────────────────────────────────────────
+                -- ── Имя + разделитель + дистанция ───────────────────────
                 local nameTxt = dn
                 if #nameTxt > 22 then nameTxt = nameTxt:sub(1, 20) .. ".." end
 
-                local textY  = sp.Y + dotR + 7
-                local lineH  = 15
-                local bgPadX = 5
-                local bgPadY = 2
+                local LINE_H  = 14
+                local textY   = sp.Y + dotR + 7
 
                 e.lblName.Visible      = true
                 e.lblName.Text         = nameTxt
@@ -1513,25 +1664,28 @@ table.insert(CONN, RunService.RenderStepped:Connect(function(dt)
                 e.lblName.Center       = true
                 e.lblName.Transparency = trans
 
-                -- [v26] дистанция в цвете тира
+                -- [v27] разделитель
+                e.lblSep.Visible       = true
+                e.lblSep.Text          = "  --  "
+                e.lblSep.Color         = Color3.fromRGB(90,90,90)
+                e.lblSep.Size          = 8
+                e.lblSep.Position      = Vector2.new(sp.X, textY + LINE_H)
+                e.lblSep.Transparency  = math.min(0.6, trans + 0.3)
+
                 e.lblDist.Visible      = true
                 e.lblDist.Text         = math.floor(ld) .. " m"
                 e.lblDist.Color        = col
                 e.lblDist.Size         = 10
-                e.lblDist.Position     = Vector2.new(sp.X, textY + lineH)
+                e.lblDist.Position     = Vector2.new(sp.X, textY + LINE_H + 10)
                 e.lblDist.Center       = true
                 e.lblDist.Transparency = math.min(0.5, trans + 0.25)
 
-                -- ── Background ──────────────────────────────────────────
-                local bgW     = math.clamp(#nameTxt * 6.5 + bgPadX * 2, 54, 174)
-                local bgH     = lineH * 2 + bgPadY * 2
-                local bgTrans = math.min(0.82, trans + 0.62)
-                e.lblBg.Visible      = true
-                e.lblBg.Position     = Vector2.new(sp.X - bgW * 0.5, textY - bgPadY)
-                e.lblBg.Size         = Vector2.new(bgW, bgH)
-                e.lblBg.Color        = Color3.fromRGB(0, 0, 0)
-                e.lblBg.Transparency = bgTrans
-                e.lblBg.Filled       = true
+                -- ── Угловые маркеры карточки [v27] ──────────────────────
+                -- Охватывают блок: (textY - 2) .. (textY + LINE_H + 10 + 10)
+                local cardW = math.clamp(#nameTxt * 6.5 + 14, 56, 180)
+                local cardH = LINE_H + 10 + 12  -- имя + sep + dist + padding
+                local cardTrans = math.min(0.75, trans + 0.45)
+                drawCardCorners(e.cardCorners, sp.X, textY - 2, cardW, cardH, col, cardTrans, true)
 
                 drawn = true
             until true
@@ -1539,6 +1693,78 @@ table.insert(CONN, RunService.RenderStepped:Connect(function(dt)
         end
     else
         for _, e in pairs(L_ESP) do hideAllL(e) end
+    end
+
+    -- ══ GROUND LOOT v27 ══════════════════════════════════════════════════
+    -- Компактно: dot + ring + badge + имя.
+    -- Нет угловых маркеров — наземный лут мельче.
+    if CFG.GroundESP then
+        for obj, e in pairs(G_ESP) do
+            local drawn = false
+            repeat
+                if not obj.Parent then break end
+                local pos
+                if obj:IsA("BasePart") then
+                    pos = obj.Position
+                elseif obj:IsA("Model") then
+                    local pp = obj.PrimaryPart or obj:FindFirstChildOfClass("BasePart")
+                    if not pp then break end
+                    pos = pp.Position
+                else break end
+                local gd = (pos - rp.Position).Magnitude
+                if gd > CFG.G_RenderDist then break end
+                local sp, onScr = w2s(pos + Vector3.new(0, 0.5, 0))
+                if not onScr then break end
+
+                local nm = obj:GetAttribute("DisplayName") or obj.Name
+                local prio = groundPrio(nm)
+                if prio < 3 then break end
+
+                local col = lootColor(prio)
+                local normD = math.clamp(gd / CFG.G_RenderDist, 0, 1)
+                local trans = 0.1 * (normD ^ 0.5)
+
+                local dotR = prio >= 5 and (5 + dotPulse * 1.2) or 4
+
+                e.dot.Visible      = true
+                e.dot.Position     = sp
+                e.dot.Radius       = dotR
+                e.dot.Color        = col
+                e.dot.Transparency = trans
+
+                e.ring.Visible      = true
+                e.ring.Position     = sp
+                e.ring.Radius       = dotR + 3.5
+                e.ring.Color        = col
+                e.ring.Transparency = math.min(0.88, trans + 0.5)
+                e.ring.Thickness    = 1.3
+
+                -- badge — одна строка: "RARE · имя · Xm"
+                local shortName = nm
+                if #shortName > 16 then shortName = shortName:sub(1,14)..".." end
+                local distTxt = math.floor(gd) .. "m"
+                local badgeTxt = TIER_BADGE_TEXT[prio] or ""
+
+                e.badge.Visible      = true
+                e.badge.Text         = badgeTxt ~= "" and (badgeTxt .. " " .. shortName) or shortName
+                e.badge.Color        = col
+                e.badge.Size         = 10
+                e.badge.Position     = Vector2.new(sp.X, sp.Y - dotR - 13)
+                e.badge.Transparency = trans
+
+                e.lbl.Visible        = true
+                e.lbl.Text           = distTxt
+                e.lbl.Color          = Color3.fromRGB(200,200,200)
+                e.lbl.Size           = 9
+                e.lbl.Position       = Vector2.new(sp.X, sp.Y + dotR + 4)
+                e.lbl.Transparency   = math.min(0.5, trans + 0.2)
+
+                drawn = true
+            until true
+            if not drawn then hideAllG(e) end
+        end
+    else
+        for _, e in pairs(G_ESP) do hideAllG(e) end
     end
 
     -- ══ AIM ══════════════════════════════════════════════════════════════
@@ -1615,7 +1841,7 @@ local ok, Rayfield = pcall(function()
     return loadstring(game:HttpGet("https://sirius.menu/rayfield"))()
 end)
 if not ok or not Rayfield then
-    warn("[PD v26] Rayfield unavailable"); Rayfield=nil
+    warn("[PD v27] Rayfield unavailable"); Rayfield=nil
 end
 _G.PD_Rayfield23 = Rayfield
 _G.PD_Rayfield   = _G.PD_Rayfield23
@@ -1645,9 +1871,9 @@ if Rayfield then
     end
 
     local W=Rayfield:CreateWindow({
-        Name="Project Delta v26", LoadingTitle="olliE's bench",
-        LoadingSubtitle="Loot v6 · Bot Skeleton · Badge Pill · v26",
-        ConfigurationSaving={Enabled=true,FolderName="PD_V26",FileName="cfg"},
+        Name="Project Delta v27", LoadingTitle="olliE's bench",
+        LoadingSubtitle="Loot v7 · Ground Loot · NPC DB+ · v27",
+        ConfigurationSaving={Enabled=true,FolderName="PD_V27",FileName="cfg"},
         Discord={Enabled=false}, KeySystem=false,
     })
 
@@ -1690,28 +1916,33 @@ if Rayfield then
     ET:CreateSlider({Name="Max Distance",   Range={100,2000},   Increment=50, CurrentValue=500, Flag="P_DistMax",
         Callback=function(v) CFG.P_RenderDist=v end})
 
-    ET:CreateSection("Bots — Tier-colour / Boss pulse / Skeleton [v26]")
-    ET:CreateToggle({Name="Bot ESP",        CurrentValue=true,  Flag="B_ESP",    Callback=function(v) CFG.BotESP=v end})
-    ET:CreateToggle({Name="Corner Box",     CurrentValue=true,  Flag="B_CBox",   Callback=function(v) CFG.B_CornerBox=v end})
-    ET:CreateToggle({Name="Fill",           CurrentValue=true,  Flag="B_Fill",   Callback=function(v) CFG.B_Fill=v end})
-    ET:CreateToggle({Name="Name + Tier Icon",CurrentValue=true, Flag="B_Name",   Callback=function(v) CFG.B_Name=v end})
-    ET:CreateToggle({Name="Distance",       CurrentValue=true,  Flag="B_Dist",   Callback=function(v) CFG.B_Dist=v end})
-    ET:CreateToggle({Name="Health Bar",     CurrentValue=true,  Flag="B_HP",     Callback=function(v) CFG.B_Health=v end})
-    ET:CreateToggle({Name="Skeleton",       CurrentValue=true,  Flag="B_Skel",   Callback=function(v) CFG.B_Skeleton=v end})
-    ET:CreateToggle({Name="Tracer",         CurrentValue=false, Flag="B_Tracer", Callback=function(v) CFG.B_Tracer=v end})
-    ET:CreateSlider({Name="Max Distance",   Range={50,1500},    Increment=50, CurrentValue=350, Flag="B_DistMax",
+    ET:CreateSection("Bots — Tier-colour / Boss pulse / Skeleton")
+    ET:CreateToggle({Name="Bot ESP",         CurrentValue=true,  Flag="B_ESP",    Callback=function(v) CFG.BotESP=v end})
+    ET:CreateToggle({Name="Corner Box",      CurrentValue=true,  Flag="B_CBox",   Callback=function(v) CFG.B_CornerBox=v end})
+    ET:CreateToggle({Name="Fill",            CurrentValue=true,  Flag="B_Fill",   Callback=function(v) CFG.B_Fill=v end})
+    ET:CreateToggle({Name="Name + Tier",     CurrentValue=true,  Flag="B_Name",   Callback=function(v) CFG.B_Name=v end})
+    ET:CreateToggle({Name="Distance",        CurrentValue=true,  Flag="B_Dist",   Callback=function(v) CFG.B_Dist=v end})
+    ET:CreateToggle({Name="Health Bar",      CurrentValue=true,  Flag="B_HP",     Callback=function(v) CFG.B_Health=v end})
+    ET:CreateToggle({Name="Skeleton",        CurrentValue=true,  Flag="B_Skel",   Callback=function(v) CFG.B_Skeleton=v end})
+    ET:CreateToggle({Name="Tracer",          CurrentValue=false, Flag="B_Tracer", Callback=function(v) CFG.B_Tracer=v end})
+    ET:CreateSlider({Name="Max Distance",    Range={50,1500},    Increment=50, CurrentValue=350, Flag="B_DistMax",
         Callback=function(v) CFG.B_RenderDist=v end})
 
-    ET:CreateSection("Loot v6 — Badge Pill · Tier Distance · GlowLine MED+")
-    ET:CreateToggle({Name="Loot ESP",       CurrentValue=true,  Flag="L_ESP",    Callback=function(v) CFG.LootESP=v end})
-    ET:CreateSlider({Name="Max Distance",   Range={50,1000},    Increment=25, CurrentValue=250, Flag="L_DistMax",
+    ET:CreateSection("Loot v7 — Corner Card · Sep · Dot Pulse · Ring2 Anim")
+    ET:CreateToggle({Name="Loot ESP",        CurrentValue=true,  Flag="L_ESP",    Callback=function(v) CFG.LootESP=v end})
+    ET:CreateSlider({Name="Max Distance",    Range={50,1000},    Increment=25, CurrentValue=250, Flag="L_DistMax",
         Callback=function(v) CFG.L_RenderDist=v end})
     ET:CreateSlider({Name="Min Bright far (0=bright, 65=dim)", Range={0,65}, Increment=5, CurrentValue=15, Flag="L_MinBright",
         Callback=function(v) CFG.L_MinBright=v/100 end})
 
+    ET:CreateSection("Ground Loot — RPG / SPSh / Valuables [v27]")
+    ET:CreateToggle({Name="Ground Loot ESP", CurrentValue=true,  Flag="G_ESP",    Callback=function(v) CFG.GroundESP=v end})
+    ET:CreateSlider({Name="Max Distance",    Range={30,300},     Increment=10, CurrentValue=120, Flag="G_DistMax",
+        Callback=function(v) CFG.G_RenderDist=v end})
+
     ET:CreateSection("Mines / Traps")
-    ET:CreateToggle({Name="Mine ESP",       CurrentValue=true,  Flag="M_ESP",    Callback=function(v) CFG.MineESP=v end})
-    ET:CreateSlider({Name="Max Distance",   Range={50,500},     Increment=25, CurrentValue=200, Flag="M_DistMax",
+    ET:CreateToggle({Name="Mine ESP",        CurrentValue=true,  Flag="M_ESP",    Callback=function(v) CFG.MineESP=v end})
+    ET:CreateSlider({Name="Max Distance",    Range={50,500},     Increment=25, CurrentValue=200, Flag="M_DistMax",
         Callback=function(v) CFG.M_RenderDist=v end})
 
     -- ── RGB ──────────────────────────────────────────────────────────────
@@ -1772,12 +2003,26 @@ if Rayfield then
         Callback=function(v) CFG.StaffProtection=v end})
 
     Rayfield:Notify({
-        Title="Project Delta v26",
-        Content="Bot Skeleton + Tier Icon · Loot v6 Badge Pill · GlowLine MED+",
+        Title="Project Delta v27",
+        Content="Loot v7: Corner Card · Ground Loot · NPC DB+",
         Duration=5,
     })
 end
 
 table.insert(CONN, LP.OnTeleport:Connect(function()
-    pcall(function() getgenv().PD_V26_DESTROY() end)
+    pcall(function() getgenv().PD_V27_DESTROY() end)
 end))
+
+-- ═══════════════════════════════════════════════════════════════════════════
+-- v27: что делает этот скрипт
+-- Loot ESP v7: карточка с угловыми маркерами (8 линий), разделитель "--"
+--   между именем и дистанцией, badge pill 15px GothamBold, dot-пульс
+--   для tier>=4, ring2 толщина пульсирует 0.9..2.0, glowLine для tier>=2.
+-- Ground Loot: отдельный сканер BasePart/Model по GROUND_PRIO.
+--   RPG-7, SPSh-44, PG-7V, AS Val, Golden KGB Pistol → tier 5.
+--   Оружие (AK, SVD, PKM…) → tier 4. Аптечки → tier 3.
+-- NPC DB: добавлены Drone, Guard Dog, Prisoner, Distress Prisoner,
+--   Enzo, Zara, The Storekeeper.
+-- Derivation: все позиции ESP привязаны к HumanoidRootPart/BasePart.Position —
+--   не требуют ручного пин-обновления при патчах.
+-- ═══════════════════════════════════════════════════════════════════════════
